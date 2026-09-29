@@ -1,0 +1,332 @@
+import React, { useState, useEffect } from 'react';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { DATA_MODE } from './config/dataMode';
+import { Sidebar } from './components/layout/Sidebar';
+import { Header } from './components/layout/Header';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { useLogisticsData } from './hooks/useLogisticsData';
+import { LoginPage } from './pages/Login/LoginPage';
+
+// استيراد الصفحات
+import { DashboardPage } from './pages/Dashboard/DashboardPage';
+import { CompaniesPage } from './pages/Companies/CompaniesPage';
+import { PickupPage } from './pages/Pickup/PickupPage';
+import { StatusUpdatePage } from './pages/StatusUpdate/StatusUpdatePage';
+import { SearchPage } from './pages/Search/SearchPage';
+import { SheetsPage } from './pages/Sheets/SheetsPage';
+import { UnupdatedSheetsPage } from './pages/UnupdatedSheets/UnupdatedSheetsPage';
+import { CourierReturnPage } from './pages/CourierReturn/CourierReturnPage';
+import { CouriersPage } from './pages/Couriers/CouriersPage';
+import { ReturnsPage } from './pages/Returns/ReturnsPage';
+import { ArchivePage } from './pages/Archive/ArchivePage';
+import { FinancialSettlementPage } from './pages/FinancialSettlement/FinancialSettlementPage';
+import { ExportPage } from './pages/Export/ExportPage';
+import { OrderDetailsPage } from './pages/OrderDetails/OrderDetailsPage';
+import { SheetDetailPage } from './pages/SheetDetails/SheetDetailPage';
+
+import { DEFAULT_ZONES } from './utils/constants';
+
+const getHashDetail = (): { type: 'order' | 'sheet' | null; value: string | null } => {
+  try {
+    const hash = window.location.hash;
+    if (hash.startsWith('#/order/')) {
+      return { type: 'order', value: decodeURIComponent(hash.slice(8)) };
+    }
+    if (hash.startsWith('#/sheet/')) {
+      return { type: 'sheet', value: decodeURIComponent(hash.slice(8)) };
+    }
+  } catch {
+    // malformed URI — treat as no detail
+  }
+  return { type: null, value: null };
+};
+
+// Inner app that uses auth context
+const AppInner: React.FC = () => {
+  const { isAuthenticated } = useAuth();
+
+  // Server mode requires login; local mode works without auth
+  if (DATA_MODE === 'server' && !isAuthenticated) {
+    return <LoginPage />;
+  }
+
+  return <AppContent />;
+};
+
+const AppContent: React.FC = () => {
+  const {
+    users,
+    currentTab,
+    isDataLoading,
+    orderDetailsId,
+    sheetDetailsNumber,
+    openSheetDetails,
+    handleSelectTab,
+    openDetails,
+    closeDetails,
+    companies,
+    orders,
+    couriers,
+    sheets,
+    archiveOrders,
+    currentUser,
+    detailOrders,
+    handleSelectUser,
+    handleBackup,
+    handleRestore,
+    handleReturnOrders,
+    handleSettleOrders,
+    handleAddCompany,
+    handleUpdateCompany,
+    handleDeleteCompany,
+    handleImportPickupOrders,
+    handleAddCourier,
+    handleDeleteCourier,
+    handleUpdateCourierCommission,
+    handleSaveSheet,
+    handleBatchUpdateOrders,
+    handleTransferOrders,
+    handleResetData,
+  } = useLogisticsData();
+
+  const [hashDetail, setHashDetail] = useState(() => getHashDetail());
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setHashDetail(getHashDetail());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const isElectron = typeof window !== 'undefined' && window.electronAPI;
+  const hashDetailActive = !isElectron && hashDetail.type && hashDetail.value;
+
+  return (
+    <ErrorBoundary fallbackTitle="حدث خطأ في النظام الرئيسي">
+      {isDataLoading ? (
+        <div className="flex h-screen items-center justify-center bg-[#f4f4f0]" dir="rtl">
+          <div className="text-center space-y-4">
+            <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-sm font-bold text-zinc-600">جاري تحميل البيانات من السيرفر...</p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex h-screen overflow-hidden bg-[#f4f4f0] text-zinc-800 font-sans" dir="rtl">
+          {!hashDetailActive && (
+            <Sidebar
+              currentTab={currentTab}
+              onSelectTab={handleSelectTab}
+              sheetsCount={sheets.length}
+              currentUser={currentUser}
+              users={users}
+              onSelectUser={handleSelectUser}
+              onBackup={handleBackup}
+              onRestore={handleRestore}
+              onResetData={handleResetData}
+            />
+          )}
+
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {!hashDetailActive && (
+              <Header
+                currentTab={currentTab}
+                isOrderDetailsOpen={Boolean(orderDetailsId) || Boolean(sheetDetailsNumber)}
+              />
+            )}
+
+            <main className="flex-1 overflow-y-auto p-6 md:p-8">
+              {hashDetailActive ? (
+                hashDetail.type === 'sheet' ? (
+                  <ErrorBoundary fallbackTitle="تعذر عرض تفاصيل الشيت">
+                    <SheetDetailPage
+                      sheetNumber={hashDetail.value!}
+                      sheets={sheets}
+                      couriers={couriers}
+                      orders={orders}
+                      onBack={() => {
+                        window.history.back();
+                      }}
+                      onViewOrder={openDetails}
+                    />
+                  </ErrorBoundary>
+                ) : hashDetail.type === 'order' ? (
+                  <ErrorBoundary fallbackTitle="تعذر عرض تفاصيل الأوردر">
+                    <OrderDetailsPage
+                      orderId={hashDetail.value!}
+                      orders={detailOrders}
+                      onBack={() => {
+                        window.history.back();
+                      }}
+                    />
+                  </ErrorBoundary>
+                ) : null
+              ) : sheetDetailsNumber ? (
+                <ErrorBoundary fallbackTitle="تعذر عرض تفاصيل الشيت">
+                  <SheetDetailPage
+                    sheetNumber={sheetDetailsNumber}
+                    sheets={sheets}
+                    couriers={couriers}
+                    orders={orders}
+                    onBack={closeDetails}
+                    onViewOrder={openDetails}
+                    onTransferOrders={handleTransferOrders}
+                  />
+                </ErrorBoundary>
+              ) : orderDetailsId ? (
+                <ErrorBoundary fallbackTitle="تعذر عرض تفاصيل الأوردر">
+                  <OrderDetailsPage orderId={orderDetailsId} orders={detailOrders} onBack={closeDetails} />
+                </ErrorBoundary>
+              ) : (
+                <>
+                  {currentTab === 'dashboard' && (
+                    <ErrorBoundary fallbackTitle="تعذر عرض الإحصائيات">
+                      <DashboardPage orders={orders} onViewDetails={openDetails} />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'companies' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة الشركات">
+                      <CompaniesPage
+                        companies={companies}
+                        onAddCompany={handleAddCompany}
+                        onUpdateCompany={handleUpdateCompany}
+                        onDeleteCompany={handleDeleteCompany}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'pickup' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة رفع شيت البيك أب">
+                      <PickupPage
+                        companies={companies}
+                        zones={DEFAULT_ZONES}
+                        currentUser={currentUser}
+                        onImportOrders={handleImportPickupOrders}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'status_update' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة تحديث الحالات">
+                      <StatusUpdatePage
+                        orders={orders}
+                        couriers={couriers}
+                        currentUser={currentUser}
+                        onSaveOrders={handleBatchUpdateOrders}
+                        onViewDetails={openDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'search' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة البحث">
+                      <SearchPage orders={orders} onViewDetails={openDetails} />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'sheets' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة شيتات التوزيع">
+                      <SheetsPage
+                        sheets={sheets}
+                        couriers={couriers}
+                        orders={orders}
+                        zones={DEFAULT_ZONES}
+                        onSaveSheet={handleSaveSheet}
+                        onViewSheetDetails={openSheetDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'unupdated_sheets' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة شيتات لم يتم تحديثها">
+                      <UnupdatedSheetsPage
+                        sheets={sheets}
+                        couriers={couriers}
+                        orders={orders}
+                        currentUser={currentUser}
+                        onBatchUpdateOrders={handleBatchUpdateOrders}
+                        onViewDetails={openDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'courier_return' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة عودة مندوب">
+                      <CourierReturnPage
+                        sheets={sheets}
+                        couriers={couriers}
+                        orders={orders}
+                        currentUser={currentUser}
+                        onBatchUpdateOrders={handleBatchUpdateOrders}
+                        onViewDetails={openDetails}
+                        onTransferOrders={handleTransferOrders}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'couriers' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة المناديب والعمولات">
+                      <CouriersPage
+                        couriers={couriers}
+                        zones={DEFAULT_ZONES}
+                        onAddCourier={handleAddCourier}
+                        onDeleteCourier={handleDeleteCourier}
+                        onUpdateCourierCommission={handleUpdateCourierCommission}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'returns' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة إقفال الشيت">
+                      <ReturnsPage
+                        orders={orders}
+                        archiveOrders={archiveOrders}
+                        onReturnOrders={handleReturnOrders}
+                        onViewDetails={openDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'archive' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح أرشيف الشحنات">
+                      <ArchivePage archiveOrders={archiveOrders} onViewDetails={openDetails} />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'financial_settlement' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة الحسابات">
+                      <FinancialSettlementPage
+                        orders={orders}
+                        archiveOrders={archiveOrders}
+                        companies={companies}
+                        couriers={couriers}
+                        onSettleOrders={handleSettleOrders}
+                        onViewDetails={openDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'export_excel' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة التصدير">
+                      <ExportPage orders={orders} sheets={sheets} companies={companies} />
+                    </ErrorBoundary>
+                  )}
+                </>
+              )}
+            </main>
+          </div>
+        </div>
+      )}
+    </ErrorBoundary>
+  );
+};
+
+// Wrap with AuthProvider
+export const App: React.FC = () => (
+  <AuthProvider>
+    <AppInner />
+  </AuthProvider>
+);
+
+export default App;

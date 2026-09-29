@@ -1,0 +1,152 @@
+import { ZodSchema, ZodError } from 'zod';
+import { ValidationError } from '../utils/errors';
+import { z } from 'zod';
+
+// Flexible date string validator accepting both YYYY-MM-DD and full ISO datetime strings
+const flexibleDate = z.string().refine(val => !isNaN(Date.parse(val)), {
+  message: 'Invalid datetime',
+});
+
+export const schemas = {
+  // Pagination
+  pagination: z.object({
+    page: z.coerce.number().int().positive().default(1),
+    limit: z.coerce.number().int().positive().max(10000).default(50),
+    sortBy: z.string().optional(),
+    sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  }),
+  
+  // Date range
+  dateRange: z.object({
+    startDate: flexibleDate.optional(),
+    endDate: flexibleDate.optional(),
+  }),
+  
+  // ID param
+  idParam: z.object({
+    id: z.string().min(1),
+  }),
+  
+  // Company
+  companyCreate: z.object({
+    name: z.string().min(2).max(100),
+    code: z.string().max(20).optional(),
+    phone: z.string().max(20).optional(),
+    commission: z.number().nonnegative().default(0),
+    notes: z.string().optional(),
+  }),
+  
+  companyUpdate: z.object({
+    name: z.string().min(2).max(100).optional(),
+    code: z.string().max(20).optional(),
+    phone: z.string().max(20).optional(),
+    commission: z.number().nonnegative().optional(),
+    notes: z.string().optional(),
+  }),
+  
+  // Courier
+  courierCreate: z.object({
+    name: z.string().min(2).max(100),
+    phone: z.string().min(10).max(20),
+    zone: z.string().min(1).max(50),
+    commission: z.number().nonnegative().default(20),
+  }),
+  
+  courierUpdate: z.object({
+    name: z.string().min(2).max(100).optional(),
+    phone: z.string().min(10).max(20).optional(),
+    zone: z.string().min(1).max(50).optional(),
+    commission: z.number().nonnegative().optional(),
+    isActive: z.boolean().optional(),
+  }),
+  
+  // Order
+  orderCreate: z.object({
+    waybill: z.string().min(1).max(100),
+    companyId: z.string().optional(),
+    companyName: z.string().min(1).max(100),
+    merchantCode: z.string().max(100).optional(),
+    pieceCount: z.number().int().nonnegative().optional(),
+    description: z.string().max(1000).optional(),
+    notes: z.string().max(1000).optional(),
+    customerName: z.string().min(1).max(100),
+    phone: z.string().min(1).max(50),
+    address: z.string().min(1).max(500),
+    zone: z.string().min(1).max(100),
+    senderName: z.string().min(1).max(100),
+    packageType: z.string().min(1).max(100),
+    allowOpen: z.boolean().default(true),
+    codAmount: z.number().nonnegative(),
+    shippingFee: z.number().nonnegative(),
+    shippingDate: flexibleDate,
+    companyCommission: z.number().nonnegative().optional(),
+  }),
+  
+  orderUpdate: z.object({
+    status: z.enum(['BL', 'OD', 'OK', 'CANCELLED', 'CR', 'COLLECTED', 'RETURNED_TO_SENDER', 'POSTPONED', 'FOLLOW']).optional(),
+    subStatus: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
+    collectedAmount: z.number().nonnegative().optional(),
+    holdReason: z.string().optional(),
+    postponedUntil: flexibleDate.optional(),
+    courierId: z.string().optional(),
+    courierName: z.string().optional(),
+    sheetNumber: z.string().optional(),
+    reverseWaybill: z.string().optional(),
+    partialDetails: z.string().optional(),
+    deliveredAt: flexibleDate.optional(),
+    pieceCount: z.number().int().nonnegative().optional(),
+    description: z.string().max(1000).optional(),
+    notes: z.string().max(1000).optional(),
+  }),
+  
+  // Bulk order update
+  bulkOrderUpdate: z.object({
+    orderIds: z.array(z.string()).min(1),
+    mainAction: z.enum(['OK', 'OD', 'CR', 'CANCELLED', 'POSTPONED', 'FOLLOW', 'RETURNED_TO_SENDER', 'BL', 'COLLECTED']),
+    subAction: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
+    amount: z.number().nonnegative().optional(),
+    cancelReason: z.string().optional(),
+    postponeDate: flexibleDate.optional(),
+    selectedCourierId: z.string().optional(),
+    selectedSheetNumber: z.string().optional(),
+  }),
+  
+  // Sheet
+  sheetCreate: z.object({
+    sheetNumber: z.string().min(1).max(50),
+    courierId: z.string().optional().default(''),
+    courierName: z.string().min(1),
+    date: flexibleDate,
+    zone: z.string().min(1).max(100),
+    orderIds: z.array(z.string()).default([]),
+  }),
+  
+  sheetUpdate: z.object({
+    sheetNumber: z.string().min(1).max(50).optional(),
+    courierId: z.string().optional(),
+    courierName: z.string().optional(),
+    date: flexibleDate.optional(),
+    zone: z.string().min(1).max(100).optional(),
+    orderIds: z.array(z.string()).optional(),
+  }),
+  
+  // Bulk transfer
+  bulkTransfer: z.object({
+    sourceSheetNumber: z.string().min(1),
+    targetSheetNumber: z.string().min(1),
+    orderIds: z.array(z.string()).min(1),
+  }),
+  
+  // Search filters
+  orderFilters: z.object({
+    query: z.string().optional(),
+    status: z.enum(['BL', 'OD', 'OK', 'CANCELLED', 'CR', 'COLLECTED', 'RETURNED_TO_SENDER', 'POSTPONED', 'FOLLOW', 'ALL']).default('ALL'),
+    companyId: z.string().optional(),
+    courierId: z.string().optional(),
+    sheetNumber: z.string().optional(),
+    zone: z.string().optional(),
+    dateFrom: flexibleDate.optional(),
+    dateTo: flexibleDate.optional(),
+    dateField: z.enum(['shippingDate', 'addedAt', 'deliveredAt', 'returnedAt']).default('shippingDate'),
+  }),
+};
