@@ -178,12 +178,16 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
         <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm space-y-2">
           <strong className="block text-sm text-zinc-900 border-b border-zinc-200 pb-1">الحالة</strong>
           <div>
-            <strong>OD (مع المندوب):</strong>{' '}
+            <strong>OD:</strong>{' '}
             <span className="font-mono">{sheetOrders.filter(o => o.status === 'OD').length}</span>
           </div>
           <div>
-            <strong>OK (تم التسليم):</strong>{' '}
+            <strong>OK:</strong>{' '}
             <span className="font-mono">{sheetOrders.filter(o => o.status === 'OK').length}</span>
+          </div>
+          <div>
+            <strong>FOLLOW:</strong>{' '}
+            <span className="font-mono">{sheetOrders.filter(o => o.status === 'FOLLOW').length}</span>
           </div>
           <div>
             <strong>أخرى:</strong>{' '}

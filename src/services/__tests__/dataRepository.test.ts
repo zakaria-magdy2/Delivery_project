@@ -120,6 +120,14 @@ describe('canUpdateStatus', () => {
     expect(canUpdateStatus('POSTPONED', 'POSTPONED')).toBe(true);
   });
 
+  it('الفولو مسموح من الحالات النشطة والمرفوضة والملغاة', () => {
+    expect(canUpdateStatus('BL', 'FOLLOW')).toBe(true);
+    expect(canUpdateStatus('OD', 'FOLLOW')).toBe(true);
+    expect(canUpdateStatus('CR', 'FOLLOW')).toBe(true);
+    expect(canUpdateStatus('CANCELLED', 'FOLLOW')).toBe(true);
+    expect(canUpdateStatus('COLLECTED', 'FOLLOW')).toBe(false);
+  });
+
   it('الأوكيه مسموح من أي حالة غير نهائية', () => {
     expect(canUpdateStatus('BL', 'OK')).toBe(true);
     expect(canUpdateStatus('OD', 'OK')).toBe(true);

@@ -47,26 +47,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ orders, onViewDeta
     },
     {
       id: 'BL',
-      label: 'استلام مخزن / بيك أب (BL)',
+      label: 'BL',
       count: counts.bl,
       colorClass: 'text-amber-800 bg-amber-50',
     },
-    { id: 'OD', label: 'خروج مع مندوب (OD)', count: counts.od, colorClass: 'text-blue-700 bg-blue-50' },
-    { id: 'OK', label: 'تم التسليم (OK)', count: counts.ok, colorClass: 'text-emerald-700 bg-emerald-50' },
+    { id: 'OD', label: 'OD', count: counts.od, colorClass: 'text-blue-700 bg-blue-50' },
+    { id: 'OK', label: 'OK', count: counts.ok, colorClass: 'text-emerald-700 bg-emerald-50' },
     { id: 'POSTPONED', label: 'مؤجل', count: counts.postponed, colorClass: 'text-purple-700 bg-purple-50' },
     {
       id: 'FOLLOW',
-      label: 'متابعة (FOLLOW)',
+      label: 'FOLLOW',
       count: counts.follow,
       colorClass: 'text-indigo-700 bg-indigo-50',
     },
     {
       id: 'CANCELLED',
-      label: 'ملغي (CANCELLED)',
+      label: 'CANCELLED',
       count: counts.cancelled,
       colorClass: 'text-red-700 bg-red-50',
     },
-    { id: 'CR', label: 'رفض استلام (CR)', count: counts.cr, colorClass: 'text-orange-700 bg-orange-50' },
+    { id: 'CR', label: 'CR', count: counts.cr, colorClass: 'text-orange-700 bg-orange-50' },
   ];
 
   const getActiveList = (): OrderItem[] => {

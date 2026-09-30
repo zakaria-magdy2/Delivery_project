@@ -139,6 +139,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
       if (bulkAction.mainAction === 'CR') return 'CR';
       if (bulkAction.mainAction === 'CANCELLED') return 'CANCELLED';
       if (bulkAction.mainAction === 'POSTPONED') return 'POSTPONED';
+      if (bulkAction.mainAction === 'FOLLOW') return 'FOLLOW';
       return 'OK';
     };
     const selectedList = orders.filter(o => selectedOrderIds.includes(o.id));
@@ -202,6 +203,9 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           newStatus = 'POSTPONED';
           postponedUntil = bulkAction.postponeDate;
           notes = `تأجيل لتاريخ ${bulkAction.postponeDate}`;
+        } else if (bulkAction.mainAction === 'FOLLOW') {
+          newStatus = 'FOLLOW';
+          notes = 'متابعة — الأوردر بالمكتب والعميل لا يرد';
         }
 
         const isPartialReturn =
@@ -451,6 +455,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
               <option value="CR">رفض استلام (CR)</option>
               <option value="CANCELLED">إلغاء شحنة (Cancel)</option>
               {showPostponed && <option value="POSTPONED">تأجيل</option>}
+              <option value="FOLLOW">متابعة (FOLLOW)</option>
             </select>
           </div>
 
@@ -486,12 +491,12 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
 
           {bulkAction.mainAction === 'OK' && bulkAction.subAction === 'SHIPPING_ONLY' && (
             <div className="space-y-1.5">
-              <label className="block text-zinc-700">مبلغ الشحن المحصل (ج.م):</label>
+              <label className="block text-zinc-700">المبلغ المحصل (ج.م):</label>
               <input
                 type="number"
                 value={bulkAction.amount || ''}
                 onChange={e => setBulkAction(prev => ({ ...prev, amount: Number(e.target.value) }))}
-                placeholder="اكتب مبلغ الشحن..."
+                placeholder="اكتب المبلغ..."
                 className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg font-mono text-sm font-bold text-zinc-900 focus:outline-none"
               />
             </div>
@@ -602,7 +607,19 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
   );
 };
 
-const StatusBadge: React.FC<{ status: string; subStatus?: string }> = ({ status, subStatus }) => {
+const STATUS_LETTERS: Record<string, string> = {
+  BL: 'BL',
+  OD: 'OD',
+  OK: 'OK',
+  CANCELLED: 'CANCELLED',
+  CR: 'CR',
+  COLLECTED: 'COLLECTED',
+  RETURNED_TO_SENDER: 'مرتجع',
+  POSTPONED: 'مؤجل',
+  FOLLOW: 'FOLLOW',
+};
+
+const StatusBadge: React.FC<{ status: string; subStatus?: string }> = ({ status }) => {
   const color =
     status === 'OK'
       ? 'bg-emerald-50 text-emerald-800'
@@ -616,26 +633,13 @@ const StatusBadge: React.FC<{ status: string; subStatus?: string }> = ({ status,
               ? 'bg-purple-50 text-purple-800'
               : status === 'COLLECTED'
                 ? 'bg-sky-50 text-sky-800'
-                : 'bg-zinc-100 text-zinc-700';
+                : status === 'FOLLOW'
+                  ? 'bg-indigo-50 text-indigo-800'
+                  : 'bg-zinc-100 text-zinc-700';
 
-  const label =
-    status === 'OK' && subStatus === 'PARTIAL'
-      ? 'تسليم جزئي'
-      : status === 'OK' && subStatus === 'SHIPPING_ONLY'
-        ? 'شحن فقط'
-        : status === 'OK' && subStatus === 'EXCHANGE'
-          ? 'استبدال'
-          : status === 'OK'
-            ? 'تم التسليم'
-            : status === 'OD'
-              ? 'مع المندوب'
-              : status === 'CANCELLED'
-                ? 'ملغي'
-                : status === 'CR'
-                  ? 'رفض استلام'
-                  : status === 'POSTPONED'
-                    ? 'مؤجل'
-                    : status;
-
-  return <span className={`px-2.5 py-1 rounded text-[11px] font-semibold ${color}`}>{label}</span>;
+  return (
+    <span className={`px-2.5 py-1 rounded text-[11px] font-semibold ${color}`}>
+      {STATUS_LETTERS[status] || status}
+    </span>
+  );
 };

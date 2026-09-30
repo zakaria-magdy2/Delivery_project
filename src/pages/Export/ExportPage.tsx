@@ -71,12 +71,13 @@ export const ExportPage: React.FC<ExportPageProps> = ({ orders, sheets, companie
               className="w-full border rounded-md p-2.5 bg-[#fbfbfa]"
             >
               <option value="ALL">كل الحالات</option>
-              <option value="OD">OD (مع المندوب)</option>
-              <option value="OK">OK (تم التسليم)</option>
-              <option value="BL">BL (استلام فرع)</option>
+              <option value="BL">BL</option>
+              <option value="OD">OD</option>
+              <option value="OK">OK</option>
               <option value="POSTPONED">مؤجل</option>
-              <option value="CANCELLED">CANCELLED (ملغي)</option>
-              <option value="CR">CR (رفض استلام)</option>
+              <option value="FOLLOW">FOLLOW</option>
+              <option value="CANCELLED">CANCELLED</option>
+              <option value="CR">CR</option>
               <option value="RETURNED_TO_SENDER">مرتجع للشركة (أرشيف)</option>
             </select>
           </div>

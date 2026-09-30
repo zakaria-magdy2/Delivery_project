@@ -133,7 +133,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({ orders, onViewDetails })
           COLLECTED: 'COLLECTED',
           RETURNED_TO_SENDER: 'مرتجع',
           POSTPONED: 'مؤجل',
-          FOLLOW: 'متابعة',
+          FOLLOW: 'FOLLOW',
         };
         return (
           <span

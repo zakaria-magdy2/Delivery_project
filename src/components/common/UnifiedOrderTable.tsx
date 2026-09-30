@@ -32,6 +32,7 @@ const DEFAULT_STATUS_COLORS: Record<string, string> = {
   COLLECTED: 'bg-zinc-100 text-zinc-700',
   RETURNED_TO_SENDER: 'bg-rose-50 text-rose-800',
   POSTPONED: 'bg-purple-50 text-purple-800',
+  FOLLOW: 'bg-indigo-50 text-indigo-800',
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -43,6 +44,7 @@ const STATUS_LABELS: Record<string, string> = {
   COLLECTED: 'COLLECTED',
   RETURNED_TO_SENDER: 'مرتجع',
   POSTPONED: 'مؤجل',
+  FOLLOW: 'FOLLOW',
 };
 
 const formatDate = (dateStr?: string) => {

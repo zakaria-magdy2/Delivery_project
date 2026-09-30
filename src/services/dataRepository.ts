@@ -205,7 +205,7 @@ export const canUpdateStatus = (from: OrderStatus, to: OrderStatus): boolean => 
   if (from === 'POSTPONED')
     return to === 'BL' || to === 'OD' || to === 'CR' || to === 'CANCELLED' || to === 'FOLLOW';
   if (from === 'FOLLOW') return to === 'OD' || to === 'CR' || to === 'CANCELLED' || to === 'POSTPONED';
-  if (from === 'CR' || from === 'CANCELLED') return to === 'RETURNED_TO_SENDER';
+  if (from === 'CR' || from === 'CANCELLED') return to === 'RETURNED_TO_SENDER' || to === 'FOLLOW';
   if (from === 'OK')
     return to === 'COLLECTED' || to === 'RETURNED_TO_SENDER' || to === 'POSTPONED' || to === 'FOLLOW';
   return false;

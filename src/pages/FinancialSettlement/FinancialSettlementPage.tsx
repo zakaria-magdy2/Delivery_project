@@ -839,11 +839,7 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
                                 : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                           }`}
                         >
-                          {o.status === 'COLLECTED'
-                            ? 'تم التوريد (COLLECTED)'
-                            : o.status === 'CR'
-                              ? 'مرفوض (CR)'
-                              : 'مسلم (OK)'}
+                          {o.status === 'COLLECTED' ? 'COLLECTED' : o.status === 'CR' ? 'CR' : 'OK'}
                         </span>
                       </td>
                       <td className="p-2.5">{o.courierName || 'غير موزع'}</td>
