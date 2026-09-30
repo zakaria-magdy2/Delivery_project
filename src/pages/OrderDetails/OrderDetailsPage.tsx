@@ -105,16 +105,11 @@ export const OrderDetailsPage: React.FC<OrderDetailsPageProps> = ({ orderId, ord
             <strong>المحصّل:</strong>{' '}
             <span className="font-mono font-semibold text-zinc-900">
               {order.status === 'OK'
-                ? (order.collectedAmount ??
-                  (order.subStatus === 'SHIPPING_ONLY' ? order.shippingFee : order.codAmount))
+                ? (order.collectedAmount ?? order.codAmount)
                 : order.status === 'POSTPONED'
                   ? 'لم يتم التحصيل بعد'
                   : '-'}
             </span>
-          </div>
-          <div>
-            <strong>مصاريف الشحن:</strong>{' '}
-            <span className="font-mono text-zinc-700">{order.shippingFee}</span>
           </div>
           <div>
             <strong>المندوب:</strong> {order.courierName || 'غير موزع'}

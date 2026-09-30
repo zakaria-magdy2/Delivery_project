@@ -43,7 +43,6 @@ export interface OrderItem {
   packageType: string;
   allowOpen: boolean;
   codAmount: number;
-  shippingFee: number;
   collectedAmount?: number;
   status: OrderStatus;
   subStatus?: OrderSubStatus;
@@ -114,7 +113,6 @@ export interface ColumnMapping {
   address: string;
   zone: string;
   codAmount: string;
-  shippingFee: string;
   senderName: string;
   packageType: string;
   merchantCode: string;
@@ -130,7 +128,6 @@ export const DEFAULT_COLUMN_MAPPING: ColumnMapping = {
   address: '',
   zone: '',
   codAmount: '',
-  shippingFee: '',
   senderName: '',
   packageType: '',
   merchantCode: '',

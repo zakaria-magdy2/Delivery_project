@@ -47,10 +47,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
   const sheetOrders = getSheetOrders(sheet, orders);
   const totalCOD = sheetOrders.reduce((sum, o) => sum + (Number(o.codAmount) || 0), 0);
   const totalCollected = sheetOrders.reduce((sum, o) => {
-    const amount =
-      o.status === 'OK'
-        ? (o.collectedAmount ?? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount))
-        : o.codAmount;
+    const amount = o.status === 'OK' ? (o.collectedAmount ?? o.codAmount) : o.codAmount;
     return sum + amount;
   }, 0);
   const courier = couriers.find(c => c.id === sheet.courierId);
@@ -286,7 +283,6 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                 <th className="p-3">العنوان</th>
                 <th className="p-3">الشركة</th>
                 <th className="p-3 text-center">السعر</th>
-                <th className="p-3 text-center">الشحن</th>
                 <th className="p-3 text-center">الحالة</th>
                 <th className="p-3 text-center">التفاصيل</th>
               </tr>
@@ -294,7 +290,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
             <tbody className="divide-y divide-zinc-200">
               {sheetOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="p-8 text-center text-zinc-400 font-bold">
+                  <td colSpan={10} className="p-8 text-center text-zinc-400 font-bold">
                     لا توجد أوردرات في هذا الشيت.
                   </td>
                 </tr>
@@ -344,7 +340,6 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                       </td>
                       <td className="p-3 text-zinc-700">{o.companyName || o.senderName || '-'}</td>
                       <td className="p-3 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
-                      <td className="p-3 text-center font-mono font-bold text-zinc-900">{o.shippingFee}</td>
                       <td className="p-3 text-center">
                         <span
                           className={`px-2 py-0.5 rounded text-[11px] font-bold ${

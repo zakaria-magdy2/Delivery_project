@@ -129,7 +129,6 @@ model Order {
   packageType         String
   allowOpen           Boolean      @default(true)
   codAmount           Float
-  shippingFee         Float
   collectedAmount     Float?
   status              OrderStatus @default(BL)
   subStatus           SubStatus?
@@ -230,7 +229,6 @@ model ArchiveOrder {
   packageType     String
   allowOpen       Boolean
   codAmount       Float
-  shippingFee     Float
   collectedAmount Float?
   status          OrderStatus
   subStatus       SubStatus?

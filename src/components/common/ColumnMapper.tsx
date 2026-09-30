@@ -18,7 +18,6 @@ const SYSTEM_FIELDS: { key: keyof ColumnMapping; label: string; required: boolea
   { key: 'address', label: 'العنوان', required: true },
   { key: 'zone', label: 'المنطقة', required: false },
   { key: 'codAmount', label: 'المبلغ (COD)', required: true },
-  { key: 'shippingFee', label: 'مصاريف الشحن', required: false },
   { key: 'senderName', label: 'المرسل / التاجر', required: false },
   { key: 'packageType', label: 'نوع الشحنة', required: false },
   { key: 'pieceCount', label: 'عدد القطع', required: false },
@@ -251,31 +250,6 @@ export function autoDetectMapping(headers: string[], sampleRows?: Record<string,
     ],
     ['cod', 'amount', 'montant', 'price', 'total', 'value', 'due', 'collect', 'prix'],
     'numeric'
-  );
-
-  mapping.shippingFee = findBest(
-    [
-      /مصاريف.?الشحن/i,
-      /رسوم.?الشحن/i,
-      /عمولة.?الشحن/i,
-      /تكلفة.?الشحن/i,
-      /سعر.?الشحن/i,
-      /مبلغ.?الشحن/i,
-      /شحن/i,
-      /الشحن/i,
-      /مصاريف/i,
-      /المصاريف/i,
-      /shipping.?fee/i,
-      /shipping/i,
-      /delivery.?fee/i,
-      /delivery/i,
-      /frais/i,
-      /tarif/i,
-      /fee/i,
-      /fees/i,
-      /cost/i,
-    ],
-    ['shipping', 'frais', 'tarif', 'delivery', 'fee', 'cost']
   );
 
   mapping.senderName = findBest(

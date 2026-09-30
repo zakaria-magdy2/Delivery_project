@@ -76,12 +76,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
   const totalCOD = filtered.reduce((sum, o) => sum + (Number(o.codAmount) || 0), 0);
   const totalCollectedAmount = filtered
     .filter(o => o.status === 'COLLECTED')
-    .reduce(
-      (sum, o) =>
-        sum +
-        (Number(o.collectedAmount ?? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount)) || 0),
-      0
-    );
+    .reduce((sum, o) => sum + (Number(o.collectedAmount ?? 0) || 0), 0);
 
   const hasFilters =
     searchQuery || filterType !== 'ALL' || filterSender !== 'ALL' || filterFromDate || filterToDate;
@@ -259,10 +254,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
                     ? o.settledAt || o.deliveredAt || o.shippingDate || '-'
                     : o.returnedAt || o.returnedDate || '-';
                   const userBy = isCollected ? o.settledBy || '-' : o.returnedBy || '-';
-                  const collectedVal =
-                    Number(
-                      o.collectedAmount ?? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount)
-                    ) || 0;
+                  const collectedVal = Number(o.collectedAmount ?? 0) || 0;
 
                   return (
                     <tr key={o.id} className="hover:bg-[#fbfbfa]">

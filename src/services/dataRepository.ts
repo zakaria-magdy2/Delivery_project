@@ -159,7 +159,6 @@ export const bulkImportOrders = (current: OrderItem[], incoming: OrderItem[]): B
         packageType: item.packageType || existing.packageType,
         allowOpen: item.allowOpen,
         codAmount: Number(item.codAmount) || existing.codAmount,
-        shippingFee: Number(item.shippingFee) || existing.shippingFee,
         companyId: item.companyId || existing.companyId,
         companyName: item.companyName || existing.companyName,
         merchantCode: item.merchantCode || existing.merchantCode,
@@ -187,21 +186,39 @@ export const bulkImportOrders = (current: OrderItem[], incoming: OrderItem[]): B
 };
 
 // ===================== التحقق من تسلسل الحالات =====================
+// الأوكيه مسموح من أي حالة غير نهائية بشرط وجود مندوب على الأوردر (يتحقق منه منفصلا)
 export const canUpdateStatus = (from: OrderStatus, to: OrderStatus): boolean => {
   if (from === to) return true;
   const terminal: OrderStatus[] = ['COLLECTED', 'RETURNED_TO_SENDER'];
   if (terminal.includes(from)) return false;
+  if (to === 'OK')
+    return (
+      from === 'BL' ||
+      from === 'OD' ||
+      from === 'POSTPONED' ||
+      from === 'FOLLOW' ||
+      from === 'CR' ||
+      from === 'CANCELLED'
+    );
   if (from === 'BL') return to === 'OD' || to === 'CANCELLED' || to === 'POSTPONED' || to === 'FOLLOW';
-  if (from === 'OD')
-    return to === 'OK' || to === 'CR' || to === 'CANCELLED' || to === 'POSTPONED' || to === 'FOLLOW';
+  if (from === 'OD') return to === 'CR' || to === 'CANCELLED' || to === 'POSTPONED' || to === 'FOLLOW';
   if (from === 'POSTPONED')
-    return to === 'BL' || to === 'OD' || to === 'OK' || to === 'CR' || to === 'CANCELLED' || to === 'FOLLOW';
-  if (from === 'FOLLOW')
-    return to === 'OD' || to === 'OK' || to === 'CR' || to === 'CANCELLED' || to === 'POSTPONED';
+    return to === 'BL' || to === 'OD' || to === 'CR' || to === 'CANCELLED' || to === 'FOLLOW';
+  if (from === 'FOLLOW') return to === 'OD' || to === 'CR' || to === 'CANCELLED' || to === 'POSTPONED';
   if (from === 'CR' || from === 'CANCELLED') return to === 'RETURNED_TO_SENDER';
   if (from === 'OK')
     return to === 'COLLECTED' || to === 'RETURNED_TO_SENDER' || to === 'POSTPONED' || to === 'FOLLOW';
   return false;
+};
+
+// الأوكيه يشترط وجود مندوب على الأوردر حتى تحسب الحسابات على المندوب الصحيح
+export const getOkCourierBlockReason = (order: {
+  waybill: string;
+  courierId?: string;
+  courierName?: string;
+}): string | null => {
+  if (order.courierId || order.courierName) return null;
+  return `بوليصة [${order.waybill}] ليست على مندوب — اضربها على مندوب أولاً قبل إعطاء أوكيه`;
 };
 
 // ===================== النسخ الاحتياطي والاستعادة =====================

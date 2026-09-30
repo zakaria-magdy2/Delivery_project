@@ -65,8 +65,6 @@ export const exportReturnsToExcel = (orders: OrderItem[], title: string): boolea
       المنطقة: o.zone,
       'السعر المطلوب (COD)': o.codAmount,
       'المبلغ المحصل': o.collectedAmount ?? 0,
-      'مصاريف الشحن المحصلة (من العميل)':
-        o.subStatus === 'SHIPPING_ONLY' ? o.collectedAmount || o.shippingFee : 0,
       الحالة: o.status,
       'السبب / الوضع':
         o.status === 'CANCELLED'
@@ -113,14 +111,9 @@ export const exportSettlementToExcel = (
 
     const dataToExport = orders.map((o, idx) => {
       const comm = couriersFees.get(o.id) ?? 0;
-      const collected =
-        o.collectedAmount ??
-        (o.status === 'OK' ? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount) : 0);
+      const collected = o.collectedAmount ?? 0;
       const companyComm = companyFees?.get(o.id) ?? (Number(o.companyCommission) || 0);
-      const isShippingOnly = o.subStatus === 'SHIPPING_ONLY';
-      const merchantPayable = isShippingOnly
-        ? 0
-        : Math.max(0, collected - (o.shippingFee || 0) - companyComm);
+      const merchantPayable = Math.max(0, collected - companyComm);
 
       return {
         م: idx + 1,
@@ -131,7 +124,6 @@ export const exportSettlementToExcel = (
         المندوب: o.courierName || '',
         'السعر المطلوب (COD)': o.codAmount,
         'المبلغ المحصل من العميل': collected,
-        'مصاريف الشحن (للمكتب)': o.status === 'OK' ? o.shippingFee || 0 : 0,
         'عمولة المندوب': comm,
         'عمولة الشركة': companyComm,
         'صافي مستحق الشركة': merchantPayable,

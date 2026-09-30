@@ -32,7 +32,7 @@ export interface PaginatedResult<T> {
 const ALLOWED_SORT_FIELDS = [
   'shippingDate', 'addedAt', 'deliveredAt', 'returnedAt',
   'createdAt', 'updatedAt', 'status', 'waybill',
-  'customerName', 'companyName', 'codAmount', 'shippingFee',
+  'customerName', 'companyName', 'codAmount',
 ];
 
 export class OrderService {

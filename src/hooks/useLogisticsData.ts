@@ -424,8 +424,7 @@ export const useLogisticsData = () => {
 
         orders.forEach(o => {
           if (succeededIds.has(o.id)) {
-            const collected =
-              o.collectedAmount ?? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount);
+            const collected = o.collectedAmount ?? 0;
             settledItemsToArchive.push({
               ...o,
               previousStatus: o.status,

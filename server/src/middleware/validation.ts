@@ -77,7 +77,6 @@ export const schemas = {
     packageType: z.string().min(1).max(100),
     allowOpen: z.boolean().default(true),
     codAmount: z.number().nonnegative(),
-    shippingFee: z.number().nonnegative(),
     shippingDate: flexibleDate,
     companyCommission: z.number().nonnegative().optional(),
   }),

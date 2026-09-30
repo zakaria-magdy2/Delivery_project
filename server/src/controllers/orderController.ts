@@ -60,7 +60,6 @@ export class OrderController {
       packageType: data.packageType,
       allowOpen: data.allowOpen ?? true,
       codAmount: data.codAmount,
-      shippingFee: data.shippingFee,
       shippingDate: new Date(data.shippingDate),
       companyId: data.companyId,
       merchantCode: data.merchantCode,
@@ -100,7 +99,7 @@ export class OrderController {
       }
       // Allowlist: only accept known fields to prevent mass assignment
       const allowed: Record<string, unknown> = {};
-      const allowKeys = ['waybill','companyName','merchantCode','pieceCount','description','notes','customerName','phone','address','zone','senderName','packageType','allowOpen','codAmount','shippingFee','shippingDate','companyId','companyCommission','status','subStatus','collectedAmount','sheetNumber','courierId','courierName'];
+      const allowKeys = ['waybill','companyName','merchantCode','pieceCount','description','notes','customerName','phone','address','zone','senderName','packageType','allowOpen','codAmount','shippingDate','companyId','companyCommission','status','subStatus','collectedAmount','sheetNumber','courierId','courierName'];
       for (const key of allowKeys) {
         if (key in o) allowed[key] = o[key];
       }

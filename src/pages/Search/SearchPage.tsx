@@ -105,18 +105,9 @@ export const SearchPage: React.FC<SearchPageProps> = ({ orders, onViewDetails })
       key: 'collected',
       header: 'السعر',
       render: (order: OrderItem) => {
-        const amount =
-          order.status === 'OK'
-            ? (order.collectedAmount ??
-              (order.subStatus === 'SHIPPING_ONLY' ? order.shippingFee : order.codAmount))
-            : order.codAmount;
+        const amount = order.status === 'OK' ? (order.collectedAmount ?? order.codAmount) : order.codAmount;
         return <span className="font-mono font-bold text-zinc-900">{amount}</span>;
       },
-    },
-    {
-      key: 'shipping',
-      header: 'الشحن',
-      render: (order: OrderItem) => <span className="font-mono text-zinc-600">{order.shippingFee}</span>,
     },
     {
       key: 'status',

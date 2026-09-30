@@ -43,9 +43,11 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
 
   const dateKey = (o: OrderItem) => o.settledAt || o.deliveredAt || o.shippingDate || '';
 
-  // الحساب المالي لكل شحنة
-  const collectedOf = (o: OrderItem): number =>
-    Number(o.collectedAmount ?? (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount)) || 0;
+  // الأوردرات المحتسبة ماليا: المسلمة بكل أنواعها + المرفوضة بعد وصول المندوب
+  const isHandled = useCallback((o: OrderItem): boolean => o.status === 'OK' || o.status === 'CR', []);
+
+  // الحساب المالي لكل شحنة — العمولة فقط بدون أي شحن
+  const collectedOf = (o: OrderItem): number => Number(o.collectedAmount ?? 0) || 0;
 
   const commissionOf = (o: OrderItem): number => {
     const courier = couriers.find(c => c.id === o.courierId);
@@ -56,14 +58,13 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
     Number(o.companyCommission) || companies.find(c => c.id === o.companyId)?.commission || 0;
 
   const merchantPayableOf = (o: OrderItem): number => {
-    if (o.subStatus === 'SHIPPING_ONLY') return 0;
-    return Math.max(0, collectedOf(o) - (Number(o.shippingFee) || 0) - companyCommissionOf(o));
+    return Math.max(0, collectedOf(o) - companyCommissionOf(o));
   };
 
-  // الشحنات النشطة الجاهزة للتوريد (OK)
+  // الشحنات النشطة الجاهزة للتوريد (OK + CR)
   const pendingOrdersAll = useMemo(() => {
-    return orders.filter(o => o.status === 'OK');
-  }, [orders]);
+    return orders.filter(o => isHandled(o));
+  }, [orders, isHandled]);
 
   // الشحنات المورّدة مسبقاً (COLLECTED) من الأرشيف وأي أوردرات مسددة
   const collectedOrdersAll = useMemo(() => {
@@ -117,21 +118,48 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
     return pendingSettlementOrders.filter(o => selectedOrderIds.includes(o.id));
   }, [pendingSettlementOrders, selectedOrderIds]);
 
-  // حسابات الشحنات المعروضة إجمالاً
+  // حسابات الشحنات المعروضة إجمالاً — العمولة فقط
   const totalCollected = displayOrders.reduce((s, o) => s + collectedOf(o), 0);
   const totalMerchantPayable = displayOrders.reduce((s, o) => s + merchantPayableOf(o), 0);
-  const totalShippingRevenue = displayOrders.reduce((s, o) => s + (Number(o.shippingFee) || 0), 0);
   const totalCommissions = displayOrders.reduce((s, o) => s + commissionOf(o), 0);
   const totalCompanyCommissions = displayOrders.reduce((s, o) => s + companyCommissionOf(o), 0);
-  const netOfficeProfit = totalShippingRevenue + totalCompanyCommissions - totalCommissions;
+  const netOfficeProfit = totalCompanyCommissions - totalCommissions;
 
   // حسابات الشحنات المحددة فقط للتوريد
   const selectedCollected = selectedOrders.reduce((s, o) => s + collectedOf(o), 0);
   const selectedMerchantPayable = selectedOrders.reduce((s, o) => s + merchantPayableOf(o), 0);
-  const selectedShippingRevenue = selectedOrders.reduce((s, o) => s + (Number(o.shippingFee) || 0), 0);
   const selectedCommissions = selectedOrders.reduce((s, o) => s + commissionOf(o), 0);
   const selectedCompanyCommissions = selectedOrders.reduce((s, o) => s + companyCommissionOf(o), 0);
-  const selectedNetOfficeProfit = selectedShippingRevenue + selectedCompanyCommissions - selectedCommissions;
+  const selectedNetOfficeProfit = selectedCompanyCommissions - selectedCommissions;
+
+  // تفصيلة كل شركة: عدد الأوردرات والمحصل والعمولة والصافي
+  const companyBreakdown = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; collected: number; commission: number }>();
+    displayOrders.forEach(o => {
+      const key = o.companyId || o.companyName;
+      const entry = map.get(key) || { name: o.companyName, count: 0, collected: 0, commission: 0 };
+      entry.count += 1;
+      entry.collected += Number(o.collectedAmount ?? 0) || 0;
+      entry.commission +=
+        Number(o.companyCommission) || companies.find(c => c.id === o.companyId)?.commission || 0;
+      map.set(key, entry);
+    });
+    return [...map.values()].sort((a, b) => b.commission - a.commission);
+  }, [displayOrders, companies]);
+
+  // تفصيلة كل مندوب: عدد الأوردرات والمستحق له
+  const courierBreakdown = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; payout: number }>();
+    displayOrders.forEach(o => {
+      const key = o.courierId || o.courierName || 'بدون مندوب';
+      const entry = map.get(key) || { name: o.courierName || 'بدون مندوب', count: 0, payout: 0 };
+      entry.count += 1;
+      const courier = couriers.find(c => c.id === o.courierId);
+      entry.payout += o.courierCommission ?? courier?.commission ?? 0;
+      map.set(key, entry);
+    });
+    return [...map.values()].sort((a, b) => b.payout - a.payout);
+  }, [displayOrders, couriers]);
 
   // مطابقة وتحديد البوالص من خلال التكست إيريا
   const handleMatchWaybillsFromText = useCallback(() => {
@@ -177,14 +205,14 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
       setFeedback({
         type: 'success',
         text: `تم بنجاح مطابقة وتحديد ${matchedIds.length} بوليصة جاهزة للتوريد${
-          notFoundList.length > 0 ? ` (${notFoundList.length} بوليصة غير موجودة أو ليست في حالة OK)` : ''
+          notFoundList.length > 0 ? ` (${notFoundList.length} بوليصة غير موجودة أو ليست مسلمة/مرفوضة)` : ''
         }`,
       });
     } else {
       playBeep('error');
       setFeedback({
         type: 'error',
-        text: 'لم يتم العثور على أي من البوالص المدخلة ضمن الشحنات الجاهزة للتوريد حالياً (تأكد من اختيار الشركة المناسبة أو أن حالتها OK)',
+        text: 'لم يتم العثور على أي من البوالص المدخلة ضمن الشحنات الجاهزة للتوريد حالياً (تأكد من اختيار الشركة المناسبة أو أنها مسلمة/مرفوضة)',
       });
     }
   }, [waybillInput, pendingSettlementOrders]);
@@ -270,7 +298,7 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
         <div>
           <h2 className="text-xl font-semibold text-zinc-900">سحبة الحسابات والتقفيل المالي</h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            تحديد الشحنات المحصلة (OK)، حساب مستحقات الشركة، وتوريد الحساب ونقلها للأرشيف (COLLECTED)
+            تحديد الشحنات المسلمة والمرفوضة (OK/CR)، حساب العمولات، وتوريد الحساب ونقلها للأرشيف (COLLECTED)
           </p>
         </div>
 
@@ -497,18 +525,11 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-center">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
             <div className="bg-white p-3 rounded-lg border border-emerald-200 shadow-sm">
               <span className="text-[11px] text-zinc-500 font-bold block">المحصل من العملاء</span>
               <span className="text-base font-semibold font-mono text-blue-700">
                 {selectedCollected.toLocaleString()} ج.م
-              </span>
-            </div>
-
-            <div className="bg-white p-3 rounded-lg border border-emerald-200 shadow-sm">
-              <span className="text-[11px] text-zinc-500 font-bold block">مصاريف الشحن (للمكتب)</span>
-              <span className="text-base font-semibold font-mono text-indigo-700">
-                {selectedShippingRevenue.toLocaleString()} ج.م
               </span>
             </div>
 
@@ -566,9 +587,9 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
         </div>
 
         <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm space-y-1">
-          <span className="text-xs text-zinc-500 font-bold">إيراد المكتب من الشحن</span>
+          <span className="text-xs text-zinc-500 font-bold">عمولات الشركات (للمكتب)</span>
           <div className="text-xl font-semibold font-mono text-indigo-700">
-            {totalShippingRevenue.toLocaleString()}
+            {totalCompanyCommissions.toLocaleString()}
           </div>
           <p className="text-[11px] text-zinc-400">عن الشحنات المعروضة</p>
         </div>
@@ -582,11 +603,94 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
         </div>
 
         <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm space-y-1">
-          <span className="text-xs text-zinc-500 font-bold">صافي ربح مكتب الشحن</span>
+          <span className="text-xs text-zinc-500 font-bold">صافي ربح المكتب</span>
           <div className="text-xl font-semibold font-mono text-purple-700">
             {netOfficeProfit.toLocaleString()}
           </div>
-          <p className="text-[11px] text-zinc-400">إيراد الشحن + عمولة الشركة − المناديب</p>
+          <p className="text-[11px] text-zinc-400">عمولة الشركات − عمولات المناديب</p>
+        </div>
+      </div>
+
+      {/* تفصيلة كل شركة وكل مندوب */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="bg-[#f8f8f6] rounded-lg border border-zinc-200 shadow-sm overflow-hidden">
+          <div className="p-4 bg-[#fbfbfa] border-b font-bold text-zinc-700 text-xs">
+            حساب كل شركة على حدة ({companyBreakdown.length} شركة)
+          </div>
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#efefec] text-zinc-700 font-bold sticky top-0">
+                <tr>
+                  <th className="p-2.5">الشركة</th>
+                  <th className="p-2.5 text-center">الأوردرات</th>
+                  <th className="p-2.5 text-center">المحصل</th>
+                  <th className="p-2.5 text-center">العمولة</th>
+                  <th className="p-2.5 text-center">صافي الشركة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200">
+                {companyBreakdown.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-6 text-center text-zinc-400 font-bold">
+                      لا توجد بيانات مطابقة.
+                    </td>
+                  </tr>
+                ) : (
+                  companyBreakdown.map(c => (
+                    <tr key={c.name} className="hover:bg-[#fbfbfa]">
+                      <td className="p-2.5 font-bold text-zinc-800">{c.name}</td>
+                      <td className="p-2.5 text-center font-mono">{c.count}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-blue-700">
+                        {c.collected.toLocaleString()}
+                      </td>
+                      <td className="p-2.5 text-center font-mono font-bold text-indigo-700">
+                        {c.commission.toLocaleString()}
+                      </td>
+                      <td className="p-2.5 text-center font-mono font-bold text-emerald-700">
+                        {Math.max(0, c.collected - c.commission).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="bg-[#f8f8f6] rounded-lg border border-zinc-200 shadow-sm overflow-hidden">
+          <div className="p-4 bg-[#fbfbfa] border-b font-bold text-zinc-700 text-xs">
+            مستحق كل مندوب ({courierBreakdown.length} مندوب)
+          </div>
+          <div className="overflow-x-auto max-h-72">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#efefec] text-zinc-700 font-bold sticky top-0">
+                <tr>
+                  <th className="p-2.5">المندوب</th>
+                  <th className="p-2.5 text-center">الأوردرات</th>
+                  <th className="p-2.5 text-center">المستحق له</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-200">
+                {courierBreakdown.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="p-6 text-center text-zinc-400 font-bold">
+                      لا توجد بيانات مطابقة.
+                    </td>
+                  </tr>
+                ) : (
+                  courierBreakdown.map(c => (
+                    <tr key={c.name} className="hover:bg-[#fbfbfa]">
+                      <td className="p-2.5 font-bold text-zinc-800">{c.name}</td>
+                      <td className="p-2.5 text-center font-mono">{c.count}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-amber-700">
+                        {c.payout.toLocaleString()} ج.م
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -626,7 +730,7 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
               >
                 {selectedOrderIds.length > 0 && selectedOrderIds.length === pendingSettlementOrders.length
                   ? 'إلغاء تحديد الكل'
-                  : 'تحديد كل الشحنات المسلمة (OK)'}
+                  : 'تحديد كل الشحنات الجاهزة (OK/CR)'}
               </button>
             )}
             <span>
@@ -653,7 +757,7 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
                 <th className="p-2.5">العميل</th>
                 <th className="p-2.5 text-center">المطلوب</th>
                 <th className="p-2.5 text-center">المحصل الفعلي</th>
-                <th className="p-2.5 text-center">الشحن (للمكتب)</th>
+                <th className="p-2.5 text-center">عمولة الشركة</th>
                 <th className="p-2.5 text-center">عمولة المندوب</th>
                 <th className="p-2.5 text-center">صافي مستحق الشركة</th>
                 <th className="p-2.5 text-center">الحالة</th>
@@ -671,7 +775,7 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
               ) : (
                 displayOrders.map(o => {
                   const isChecked = selectedOrderIds.includes(o.id);
-                  const isSettleable = o.status === 'OK';
+                  const isSettleable = o.status === 'OK' || o.status === 'CR';
                   return (
                     <tr
                       key={o.id}
@@ -716,7 +820,9 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
                       <td className="p-2.5 text-center font-mono font-bold text-zinc-900">
                         {collectedOf(o)}
                       </td>
-                      <td className="p-2.5 text-center font-mono text-zinc-600">{o.shippingFee}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-indigo-700">
+                        {companyCommissionOf(o)}
+                      </td>
                       <td className="p-2.5 text-center font-mono font-bold text-zinc-700">
                         {commissionOf(o)}
                       </td>
@@ -728,10 +834,16 @@ export const FinancialSettlementPage: React.FC<FinancialSettlementPageProps> = (
                           className={`px-2 py-0.5 rounded text-[10px] ${
                             o.status === 'COLLECTED'
                               ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : o.status === 'CR'
+                                ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                           }`}
                         >
-                          {o.status === 'COLLECTED' ? 'تم التوريد (COLLECTED)' : 'مسلم (OK)'}
+                          {o.status === 'COLLECTED'
+                            ? 'تم التوريد (COLLECTED)'
+                            : o.status === 'CR'
+                              ? 'مرفوض (CR)'
+                              : 'مسلم (OK)'}
                         </span>
                       </td>
                       <td className="p-2.5">{o.courierName || 'غير موزع'}</td>

@@ -251,10 +251,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ orders, onViewDeta
                         </td>
                         <td className="p-3 font-medium">{o.courierName || 'غير موزع'}</td>
                         <td className="p-3 text-center font-mono font-bold text-zinc-900">
-                          {o.status === 'OK'
-                            ? (o.collectedAmount ??
-                              (o.subStatus === 'SHIPPING_ONLY' ? o.shippingFee : o.codAmount))
-                            : o.codAmount}
+                          {o.status === 'OK' ? (o.collectedAmount ?? o.codAmount) : o.codAmount}
                         </td>
                         <td className="p-3 text-center">
                           <span

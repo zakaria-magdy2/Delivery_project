@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
-import { canUpdateStatus } from '../../services/dataRepository';
+import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
 import { formatArabicDateTime } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 import { sanitizeInput } from '../../security/sanitizer';
@@ -141,9 +141,19 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
       if (bulkAction.mainAction === 'POSTPONED') return 'POSTPONED';
       return 'OK';
     };
-    const hasInvalid = orders
-      .filter(o => selectedOrderIds.includes(o.id))
-      .some(o => !canUpdateStatus(o.status, targetStatus()));
+    const selectedList = orders.filter(o => selectedOrderIds.includes(o.id));
+    if (targetStatus() === 'OK') {
+      const missingCourier = selectedList.find(o => getOkCourierBlockReason(o));
+      if (missingCourier) {
+        setFeedback({
+          type: 'error',
+          text: getOkCourierBlockReason(missingCourier) || 'الأوكيه يشترط وجود مندوب على الأوردر',
+        });
+        playBeep('error');
+        return;
+      }
+    }
+    const hasInvalid = selectedList.some(o => !canUpdateStatus(o.status, targetStatus()));
     if (hasInvalid) {
       setFeedback({
         type: 'error',
@@ -346,7 +356,6 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 <th className="p-3">العميل والهاتف</th>
                 <th className="p-3">العنوان</th>
                 <th className="p-3 text-center">السعر</th>
-                <th className="p-3 text-center">الشحن</th>
                 <th className="p-3 text-center">الحالة</th>
               </tr>
             </thead>
@@ -401,7 +410,6 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                       {o.address} ({o.zone})
                     </td>
                     <td className="p-3 text-center font-mono font-semibold text-zinc-900">{o.codAmount}</td>
-                    <td className="p-3 text-center font-mono text-zinc-600">{o.shippingFee}</td>
                     <td className="p-3 text-center">
                       <div className="inline-flex items-center gap-1.5 justify-center">
                         <StatusBadge status={o.status} subStatus={o.subStatus} />

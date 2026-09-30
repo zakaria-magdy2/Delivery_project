@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
 import type { OrderItem, CourierItem } from '../../types';
-import { canUpdateStatus } from '../../services/dataRepository';
+import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
 import { sanitizeWaybill, sanitizeInput } from '../../security/sanitizer';
 import { formatArabicDateTime } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
@@ -184,7 +184,7 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
             partialDetails = `استلام جزء وارتجاع الجزء المتبقي — المحصل ${finalCollected} ج.م`;
             notes = `استلام مبلغ تجزئة (${finalCollected} ج.م) وإنشاء بوليصة عكسية`;
           } else if (bulkAction.subAction === 'SHIPPING_ONLY') {
-            finalCollected = bulkAction.amount > 0 ? bulkAction.amount : order.shippingFee || 0;
+            finalCollected = bulkAction.amount > 0 ? bulkAction.amount : 0;
             actionTitle = 'تحصيل مصاريف الشحن فقط';
             partialDetails = 'رفض العميل استلام الطرد ودفع مصاريف الشحن فقط';
             notes = `تحصيل الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تم إنشاء بوليصة عكسية`;
@@ -223,6 +223,12 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
         const quickNote = bulkAction.quickNote?.trim();
         const extraNotes = [userNotes, quickNote].filter(Boolean).join(' — ');
         const finalNotes = extraNotes ? `${notes}${extraNotes ? ` — ${extraNotes}` : ''}` : notes;
+
+        // الأوكيه يشترط وجود مندوب على الأوردر حتى تحسب عمولته على المندوب الصحيح
+        if (bulkAction.mainAction === 'OK') {
+          const blockReason = getOkCourierBlockReason(order);
+          if (blockReason) throw new Error(blockReason);
+        }
 
         if (!canUpdateStatus(order.status, newStatus)) {
           throw new Error(

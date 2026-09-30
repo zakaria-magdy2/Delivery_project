@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   bulkImportOrders,
   canUpdateStatus,
+  getOkCourierBlockReason,
   upsertSheets,
   getNextSheetNumber,
   getCurrentUser,
@@ -23,7 +24,6 @@ const makeOrder = (waybill: string, overrides: Partial<OrderItem> = {}): OrderIt
   packageType: 'طرد',
   allowOpen: true,
   codAmount: 100,
-  shippingFee: 20,
   status: 'BL',
   shippingDate: '2026-01-01',
   timeline: [],
@@ -118,6 +118,28 @@ describe('canUpdateStatus', () => {
   it('نفس الحالة مسموح دائماً', () => {
     expect(canUpdateStatus('BL', 'BL')).toBe(true);
     expect(canUpdateStatus('POSTPONED', 'POSTPONED')).toBe(true);
+  });
+
+  it('الأوكيه مسموح من أي حالة غير نهائية', () => {
+    expect(canUpdateStatus('BL', 'OK')).toBe(true);
+    expect(canUpdateStatus('OD', 'OK')).toBe(true);
+    expect(canUpdateStatus('POSTPONED', 'OK')).toBe(true);
+    expect(canUpdateStatus('FOLLOW', 'OK')).toBe(true);
+    expect(canUpdateStatus('CR', 'OK')).toBe(true);
+    expect(canUpdateStatus('CANCELLED', 'OK')).toBe(true);
+    expect(canUpdateStatus('COLLECTED', 'OK')).toBe(false);
+    expect(canUpdateStatus('RETURNED_TO_SENDER', 'OK')).toBe(false);
+  });
+});
+
+describe('getOkCourierBlockReason', () => {
+  it('يرفض الأوكيه بدون مندوب', () => {
+    expect(getOkCourierBlockReason({ waybill: 'EGY-1' })).not.toBeNull();
+  });
+
+  it('يقبل الأوكيه عند وجود مندوب', () => {
+    expect(getOkCourierBlockReason({ waybill: 'EGY-1', courierId: 'c1', courierName: 'مندوب' })).toBeNull();
+    expect(getOkCourierBlockReason({ waybill: 'EGY-2', courierName: 'مندوب' })).toBeNull();
   });
 });
 

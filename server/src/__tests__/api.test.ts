@@ -344,7 +344,6 @@ describe('Order Endpoints', () => {
         senderName: 'Sender',
         packageType: 'Box',
         codAmount: 500,
-        shippingFee: 50,
         shippingDate: new Date().toISOString(),
       });
     expect(res.status).toBe(201);
@@ -368,7 +367,6 @@ describe('Order Endpoints', () => {
         senderName: 'Sender',
         packageType: 'Box',
         codAmount: 300,
-        shippingFee: 30,
         shippingDate: new Date().toISOString(),
       });
     expect(res.status).toBe(409);
@@ -396,7 +394,6 @@ describe('Order Endpoints', () => {
         senderName: 'S',
         packageType: 'Box',
         codAmount: 100,
-        shippingFee: 10,
         shippingDate: new Date().toISOString(),
       });
     expect(res.status).toBe(403);
@@ -509,7 +506,6 @@ describe('Bulk Order Create', () => {
             senderName: 'Bulk Sender',
             packageType: 'Envelope',
             codAmount: 1000,
-            shippingFee: 100,
             shippingDate: new Date().toISOString(),
           },
           {
@@ -522,7 +518,6 @@ describe('Bulk Order Create', () => {
             senderName: 'Bulk Sender',
             packageType: 'Box',
             codAmount: 2000,
-            shippingFee: 200,
             shippingDate: new Date().toISOString(),
           },
         ],
@@ -652,13 +647,12 @@ describe('Authorization', () => {
 });
 
 describe('Rate Limiting', () => {
-  it('auth endpoints have separate rate limiting', async () => {
-    // The auth limiter is 20 requests per 15 min - just verify the header exists
+  it('auth endpoints are not rate-limited in non-production', async () => {
+    // Limiters are skipped outside production so local/dev use never gets locked out
     const res = await request(app)
       .post('/api/auth/login')
       .send({ name: 'testadmin', password: 'wrong' });
     expect(res.status).toBe(401);
-    // rate-limit headers should be present
-    expect(res.headers['ratelimit-remaining'] || res.headers['x-ratelimit-remaining']).toBeDefined();
+    expect(res.headers['ratelimit-remaining']).toBeUndefined();
   });
 });

@@ -66,7 +66,6 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
           packageType: sanitizeInput(get('packageType')) || 'طرد مغلق',
           allowOpen: true,
           codAmount: sanitizeNumber(get('codAmount'), 0),
-          shippingFee: sanitizeNumber(get('shippingFee'), 60),
           status: 'BL' as const,
           shippingDate: now,
           timeline: [
