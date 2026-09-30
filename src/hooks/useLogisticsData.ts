@@ -677,6 +677,17 @@ export const useLogisticsData = () => {
       if (failedCount > 0) {
         logger.warn(`Batch update: ${failedCount} orders failed on server`);
       }
+      // إظهار الفشل للمستخدم بدلا من ادعاء النجاح — وإلا يرى الحالة متغيرة وهي لم تتغير
+      if (succeededIds.size === 0) {
+        playBeep('error');
+        throw new Error(`فشل تحديث ${failedCount} بوليصة على السيرفر — تحقق من الاتصال وأعد المحاولة`);
+      }
+      if (failedCount > 0) {
+        playBeep('error');
+        throw new Error(
+          `تم تحديث ${succeededIds.size} بوليصة وفشل تحديث ${failedCount} على السيرفر — أعد محاولة الفاشلة`
+        );
+      }
       const map = new Map(updatedOrders.filter(o => succeededIds.has(o.id)).map(u => [u.id, u]));
       setOrders(prev => {
         const next = prev.map(o => map.get(o.id) || o);
@@ -696,10 +707,11 @@ export const useLogisticsData = () => {
   const handleCreateOrder = useCallback(async (newOrder: OrderItem) => {
     if (DATA_MODE === 'server') {
       try {
-        await serverCreateOrder(newOrder);
-        setOrders(prev => [newOrder, ...prev]);
+        // استخدام بيانات السيرفر الحقيقية حتى لا يختلف المعرف المحلي عن السيرفر
+        const saved = await serverCreateOrder(newOrder);
+        setOrders(prev => [saved, ...prev]);
         playBeep('success');
-        return { added: true, order: newOrder, message: 'تم الإضافة بنجاح' };
+        return { added: true, order: saved, message: 'تم الإضافة بنجاح' };
       } catch (err) {
         logger.error('Failed to create order on server:', err);
         playBeep('error');
