@@ -57,7 +57,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
     };
-  }, [user]);
+    // يعمل مرة واحدة عند التحميل فقط — إضافة user هنا تسبب حلقة طلبات لا نهائية
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Auto-logout when token refresh fails
   useEffect(() => {

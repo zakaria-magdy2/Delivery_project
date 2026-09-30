@@ -63,13 +63,23 @@ app.use('/api/auth/login', authLimiter, loginBlockMiddleware);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/refresh', authLimiter);
 
-// Global rate limit - 1000 requests per 15 minutes
+// Global rate limit - 1000 requests per 15 minutes (production only,
+// localhost/development is skipped so local use never gets locked out)
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: 'تم تجاوز الحد المسموح من الطلبات' },
+  skip: (req) => {
+    const ip = req.ip || req.socket.remoteAddress || '';
+    return (
+      ip === '127.0.0.1' ||
+      ip === '::1' ||
+      ip.includes('localhost') ||
+      process.env.NODE_ENV !== 'production'
+    );
+  },
 });
 app.use('/api', globalLimiter);
 
