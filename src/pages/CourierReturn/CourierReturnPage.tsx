@@ -25,6 +25,8 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
   const [selectedSheetNumber, setSelectedSheetNumber] = useState<string | null>(null);
   const [filterCourierId, setFilterCourierId] = useState<string>('ALL');
   const [filterDate, setFilterDate] = useState<string>('');
+  const [sheetSearchText, setSheetSearchText] = useState<string>('');
+  const [searchFeedback, setSearchFeedback] = useState<string>('');
 
   const allSheetsData = useMemo(() => {
     return sheets.map(s => {
@@ -41,6 +43,21 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
       return true;
     });
   }, [allSheetsData, filterCourierId, filterDate]);
+
+  const handleSearchSheet = () => {
+    const query = sheetSearchText.trim();
+    if (!query) {
+      setSearchFeedback('اكتب رقم الشيت أولاً');
+      return;
+    }
+    const found = sheets.find(s => String(s.sheetNumber).trim() === query);
+    if (found) {
+      setSelectedSheetNumber(found.sheetNumber);
+      setSearchFeedback('');
+    } else {
+      setSearchFeedback(`لا يوجد شيت برقم [${query}]`);
+    }
+  };
 
   const activeSheet = selectedSheetNumber
     ? sheets.find(s => String(s.sheetNumber).trim() === String(selectedSheetNumber).trim())
@@ -90,6 +107,30 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
       ) : (
         <div className="space-y-6">
           <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm flex flex-wrap items-center gap-4 text-xs font-bold">
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-600">بحث برقم الشيت:</span>
+              <input
+                type="text"
+                value={sheetSearchText}
+                onChange={e => {
+                  setSheetSearchText(e.target.value);
+                  setSearchFeedback('');
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') handleSearchSheet();
+                }}
+                placeholder="اكتب رقم الشيت..."
+                className="border border-zinc-300 rounded-md px-3.5 py-2.5 bg-[#fbfbfa] text-zinc-800 font-mono font-bold w-40"
+              />
+              <button
+                type="button"
+                onClick={handleSearchSheet}
+                className="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-900 text-zinc-100 rounded-md transition-all"
+              >
+                بحث
+              </button>
+              {searchFeedback && <span className="text-rose-600">{searchFeedback}</span>}
+            </div>
             <div className="flex items-center gap-2">
               <span className="text-zinc-600">فلتر بالمندوب:</span>
               <select

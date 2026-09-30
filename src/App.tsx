@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DATA_MODE } from './config/dataMode';
 import { Sidebar } from './components/layout/Sidebar';
@@ -24,6 +24,7 @@ import { FinancialSettlementPage } from './pages/FinancialSettlement/FinancialSe
 import { ExportPage } from './pages/Export/ExportPage';
 import { OrderDetailsPage } from './pages/OrderDetails/OrderDetailsPage';
 import { SheetDetailPage } from './pages/SheetDetails/SheetDetailPage';
+import { getSheetOrders } from './services/dataRepository';
 
 const getHashDetail = (): { type: 'order' | 'sheet' | null; value: string | null } => {
   try {
@@ -93,6 +94,11 @@ const AppContent: React.FC = () => {
 
   const [hashDetail, setHashDetail] = useState(() => getHashDetail());
 
+  // عدد الشيتات المعلقة (بها أوردرات لم تحدث بعد) — يظهر بجانب تبويبها
+  const unupdatedSheetsCount = useMemo(() => {
+    return sheets.filter(s => getSheetOrders(s, orders).some(o => o.status === 'OD')).length;
+  }, [sheets, orders]);
+
   useEffect(() => {
     const onHashChange = () => {
       setHashDetail(getHashDetail());
@@ -119,7 +125,7 @@ const AppContent: React.FC = () => {
             <Sidebar
               currentTab={currentTab}
               onSelectTab={handleSelectTab}
-              sheetsCount={sheets.length}
+              sheetsCount={unupdatedSheetsCount}
               currentUser={currentUser}
               users={users}
               onSelectUser={handleSelectUser}
@@ -172,7 +178,6 @@ const AppContent: React.FC = () => {
                     orders={orders}
                     onBack={closeDetails}
                     onViewOrder={openDetails}
-                    onTransferOrders={handleTransferOrders}
                   />
                 </ErrorBoundary>
               ) : orderDetailsId ? (

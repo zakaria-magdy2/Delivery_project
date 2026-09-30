@@ -100,9 +100,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <span>شيتات التوزيع</span>
-          <span className="bg-zinc-700 text-zinc-200 text-[10px] px-2 py-0.5 rounded font-mono">
-            {sheetsCount}
-          </span>
         </button>
 
         <button
@@ -114,6 +111,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <span>شيتات لم يتم تحديثها</span>
+          <span className="bg-zinc-700 text-zinc-200 text-[10px] px-2 py-0.5 rounded font-mono">
+            {sheetsCount}
+          </span>
         </button>
 
         <button

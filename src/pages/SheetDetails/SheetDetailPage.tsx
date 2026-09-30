@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { SheetItem, CourierItem, OrderItem } from '../../types';
 import { getSheetOrders } from '../../services/dataRepository';
 import { printCourierSheet } from '../../services/printService';
-import { playBeep } from '../../services/soundService';
 
 interface SheetDetailPageProps {
   sheetNumber: string;
@@ -11,11 +10,6 @@ interface SheetDetailPageProps {
   orders: OrderItem[];
   onBack: () => void;
   onViewOrder: (orderId: string) => void;
-  onTransferOrders?: (
-    orderIds: string[],
-    targetSheetNumber: string,
-    sourceSheetNumber: string
-  ) => void | Promise<void>;
 }
 
 export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
@@ -25,12 +19,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
   orders,
   onBack,
   onViewOrder,
-  onTransferOrders,
 }) => {
-  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
-  const [targetSheetNumber, setTargetSheetNumber] = useState<string>('');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
   const sheet = sheets.find(s => s.sheetNumber === sheetNumber);
 
   if (!sheet) {
@@ -52,66 +41,8 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
   }, 0);
   const courier = couriers.find(c => c.id === sheet.courierId);
 
-  const handleToggleSelectAll = () => {
-    if (selectedOrderIds.length === sheetOrders.length) {
-      setSelectedOrderIds([]);
-    } else {
-      setSelectedOrderIds(sheetOrders.map(o => o.id));
-    }
-  };
-
-  const handleToggleOrder = (orderId: string) => {
-    setSelectedOrderIds(prev =>
-      prev.includes(orderId) ? prev.filter(id => id !== orderId) : [...prev, orderId]
-    );
-  };
-
-  const handleExecuteTransfer = async () => {
-    if (selectedOrderIds.length === 0) {
-      setFeedback({ type: 'error', text: 'يرجى تحديد الشحنات المراد نقلها أولاً' });
-      playBeep('error');
-      return;
-    }
-    if (!targetSheetNumber) {
-      setFeedback({ type: 'error', text: 'يرجى اختيار الشيت الهدف للنقل' });
-      playBeep('error');
-      return;
-    }
-    if (targetSheetNumber === sheet.sheetNumber) {
-      setFeedback({ type: 'error', text: 'الشيت الهدف هو نفس الشيت الحالي' });
-      playBeep('error');
-      return;
-    }
-    if (!onTransferOrders) return;
-
-    try {
-      await onTransferOrders(selectedOrderIds, targetSheetNumber, sheet.sheetNumber);
-      playBeep('success');
-      const count = selectedOrderIds.length;
-      setSelectedOrderIds([]);
-      setTargetSheetNumber('');
-      setFeedback({ type: 'success', text: `تم نقل ${count} شحنة بنجاح إلى الشيت رقم ${targetSheetNumber}` });
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : 'فشل نقل الشحنات';
-      setFeedback({ type: 'error', text: message });
-      playBeep('error');
-    }
-  };
-
   return (
     <div className="space-y-6">
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-lg text-xs font-bold border transition-all ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-rose-50 border-rose-200 text-rose-800'
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
-
       <div className="flex items-center justify-between bg-[#f8f8f6] p-4 rounded-lg border border-zinc-200 shadow-sm">
         <button
           onClick={onBack}
@@ -198,88 +129,14 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
         </div>
       </div>
 
-      {/* وحدة نقل الشحنات لشيت آخر */}
-      {onTransferOrders && (
-        <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 pb-3">
-            <div>
-              <h3 className="text-xs font-bold text-zinc-900">نقل شحنات من هذا الشيت إلى شيت آخر</h3>
-              <p className="text-[11px] text-zinc-500">
-                حدد الشحنات من الجدول بالأسفل واختر الشيت المراد النقل إليه
-              </p>
-            </div>
-            <div className="text-xs font-bold text-zinc-700">
-              المحدد حالياً:{' '}
-              <span className="font-mono text-blue-600 font-bold">{selectedOrderIds.length}</span> شحنة
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-xs font-bold pt-1">
-            <select
-              value={targetSheetNumber}
-              onChange={e => setTargetSheetNumber(e.target.value)}
-              className="bg-[#fbfbfa] border border-zinc-300 px-3.5 py-2 rounded-lg font-bold text-zinc-800 min-w-[240px] focus:outline-none focus:border-zinc-500"
-            >
-              <option value="">-- اختر الشيت الهدف --</option>
-              {sheets
-                .filter(s => s.sheetNumber !== sheet.sheetNumber)
-                .map(s => (
-                  <option key={s.id} value={s.sheetNumber}>
-                    شيت {s.sheetNumber} — {s.courierName} ({s.date})
-                  </option>
-                ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={handleExecuteTransfer}
-              disabled={selectedOrderIds.length === 0 || !targetSheetNumber}
-              className={`px-5 py-2 rounded-lg font-bold transition-all shadow-sm ${
-                selectedOrderIds.length === 0 || !targetSheetNumber
-                  ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed'
-                  : 'bg-zinc-800 hover:bg-zinc-900 text-white'
-              }`}
-            >
-              نقل ({selectedOrderIds.length}) شحنة
-            </button>
-
-            {selectedOrderIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setSelectedOrderIds([])}
-                className="text-zinc-500 hover:text-zinc-800 underline"
-              >
-                إلغاء التحديد
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="bg-[#f8f8f6] rounded-lg border border-zinc-200 shadow-sm overflow-hidden">
         <div className="p-4 bg-[#fbfbfa] border-b border-zinc-200 flex items-center justify-between font-bold text-xs text-zinc-700">
           <span>أوردرات الشيت ({sheetOrders.length} أوردر)</span>
-          <button
-            onClick={handleToggleSelectAll}
-            className="px-3 py-1 bg-zinc-100 hover:bg-zinc-200 border border-zinc-300 rounded text-[11px] font-bold transition-all"
-          >
-            {selectedOrderIds.length === sheetOrders.length && sheetOrders.length > 0
-              ? 'إلغاء تحديد الكل'
-              : 'تحديد كل أوردرات الشيت'}
-          </button>
         </div>
         <div className="overflow-x-auto max-h-[500px]">
           <table className="w-full text-right text-xs">
             <thead className="bg-[#efefec] text-zinc-700 font-bold sticky top-0">
               <tr>
-                <th className="p-3 text-center w-10">
-                  <input
-                    type="checkbox"
-                    checked={selectedOrderIds.length === sheetOrders.length && sheetOrders.length > 0}
-                    onChange={handleToggleSelectAll}
-                    className="w-4 h-4 rounded cursor-pointer"
-                  />
-                </th>
                 <th className="p-3">#</th>
                 <th className="p-3">البوليصة</th>
                 <th className="p-3">العميل</th>
@@ -294,13 +151,12 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
             <tbody className="divide-y divide-zinc-200">
               {sheetOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="p-8 text-center text-zinc-400 font-bold">
+                  <td colSpan={9} className="p-8 text-center text-zinc-400 font-bold">
                     لا توجد أوردرات في هذا الشيت.
                   </td>
                 </tr>
               ) : (
                 sheetOrders.map((o, idx) => {
-                  const isChecked = selectedOrderIds.includes(o.id);
                   const subDetail =
                     o.status === 'OK' && o.subStatus === 'PARTIAL'
                       ? 'تسليم جزئي'
@@ -316,18 +172,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                                 ? 'رفض استلام'
                                 : '-';
                   return (
-                    <tr
-                      key={o.id}
-                      className={`hover:bg-[#fbfbfa] transition-colors ${isChecked ? 'bg-blue-50' : ''}`}
-                    >
-                      <td className="p-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleToggleOrder(o.id)}
-                          className="w-4 h-4 rounded cursor-pointer"
-                        />
-                      </td>
+                    <tr key={o.id} className="hover:bg-[#fbfbfa] transition-colors">
                       <td className="p-3 text-zinc-400 font-mono">{idx + 1}</td>
                       <td className="p-3">
                         <button
