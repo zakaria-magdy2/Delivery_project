@@ -29,6 +29,8 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, isOrderDetailsOpen }
         return 'شيتات لم يتم تحديثها ومتابعة المناديب';
       case 'couriers':
         return 'إدارة المناديب وعمولات الشحن';
+      case 'zones':
+        return 'إدارة خطوط السير';
       case 'returns':
         return 'إقفال الشيت والمرتجعات للشركة';
       case 'archive':

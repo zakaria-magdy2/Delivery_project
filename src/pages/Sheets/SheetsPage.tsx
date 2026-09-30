@@ -34,6 +34,7 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
 
   const [filterCourier, setFilterCourier] = useState<string>('ALL');
   const [filterZone, setFilterZone] = useState<string>('ALL');
+  const [isSaving, setIsSaving] = useState<boolean>(false);
 
   const generateNextSheetNumber = (): string => {
     let max = 0;
@@ -84,37 +85,47 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
 
   const handleSaveFullSheet = async (e: React.FormEvent) => {
     e.preventDefault();
+    // منع الحفظ المزدوج — سبب دمج الشيت الجديد مع القديم
+    if (isSaving) return;
     if (matchedOrders.length === 0) {
       setErrorMsg('برجاء إضافة البوالص للشيت أولاً');
       return;
     }
 
-    // In server mode, get the next sheet number from the server
-    let sheetNumber = autoSheetNumber;
-    if (DATA_MODE === 'server') {
-      try {
-        sheetNumber = await serverGetNextSheetNumber();
-      } catch {
-        // Fallback to local generation
+    setIsSaving(true);
+    setErrorMsg('');
+    try {
+      // In server mode, get the next sheet number from the server
+      let sheetNumber = autoSheetNumber;
+      if (DATA_MODE === 'server') {
+        try {
+          sheetNumber = await serverGetNextSheetNumber();
+        } catch {
+          // Fallback to local generation
+        }
       }
+
+      const courier = couriers.find(c => c.id === selectedCourierId);
+      const newSheet: SheetItem = {
+        id: 'sh-' + Date.now(),
+        sheetNumber,
+        courierId: courier?.id || '',
+        courierName: courier?.name || 'مندوب عام',
+        date: getTodayDateStr(),
+        zone: selectedZone,
+        orderIds: matchedOrders.map(o => o.id),
+      };
+
+      const matchedIds = matchedOrders.map(o => o.id);
+      await onSaveSheet(newSheet, matchedIds);
+      setMatchedOrders([]);
+      setTab('list');
+    } catch (err) {
+      setErrorMsg(`فشل حفظ الشيت: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      playBeep('error');
+    } finally {
+      setIsSaving(false);
     }
-
-    const courier = couriers.find(c => c.id === selectedCourierId);
-    const newSheet: SheetItem = {
-      id: 'sh-' + Date.now(),
-      sheetNumber,
-      courierId: courier?.id || '',
-      courierName: courier?.name || 'مندوب عام',
-      date: getTodayDateStr(),
-      zone: selectedZone,
-      orderIds: matchedOrders.map(o => o.id),
-    };
-
-    const matchedIds = matchedOrders.map(o => o.id);
-    setMatchedOrders([]);
-    setTab('list');
-
-    await onSaveSheet(newSheet, matchedIds);
   };
 
   const filteredSheets = sheets.filter(s => {
@@ -276,9 +287,10 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
                 <button
                   type="button"
                   onClick={handleSaveFullSheet}
-                  className="w-full sm:w-auto px-10 py-3.5 bg-zinc-800 hover:bg-zinc-900 text-zinc-100 rounded-lg font-semibold text-xs shadow-lg  transition-all"
+                  disabled={isSaving}
+                  className="w-full sm:w-auto px-10 py-3.5 bg-zinc-800 hover:bg-zinc-900 text-zinc-100 rounded-lg font-semibold text-xs shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  حفظ واعتماد شيت رقم {autoSheetNumber} على المندوب
+                  {isSaving ? 'جاري حفظ الشيت...' : `حفظ واعتماد شيت رقم ${autoSheetNumber} على المندوب`}
                 </button>
               </div>
             </div>

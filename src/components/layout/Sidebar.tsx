@@ -139,6 +139,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          onClick={() => onSelectTab('zones')}
+          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md transition-colors ${
+            currentTab === 'zones'
+              ? 'bg-zinc-800 text-zinc-100 font-semibold'
+              : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
+          }`}
+        >
+          <span>خطوط السير</span>
+        </button>
+
+        <button
           onClick={() => onSelectTab('returns')}
           className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md transition-colors ${
             currentTab === 'returns'

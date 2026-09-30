@@ -7,11 +7,13 @@ import {
   loadCouriers,
   loadSheets,
   loadArchive,
+  loadZones,
   saveCompanies,
   saveOrders,
   saveCouriers,
   saveSheets,
   saveArchive,
+  saveZones,
   upsertSheets,
   bulkImportOrders,
   createOrder,
@@ -47,6 +49,7 @@ import {
   DEFAULT_ORDERS,
   DEFAULT_SHEETS,
   DEFAULT_USERS,
+  DEFAULT_ZONES,
 } from '../utils/constants';
 import { getTodayDateStr, formatArabicDateTime } from '../utils/dateUtils';
 
@@ -64,8 +67,37 @@ function useDebouncedSave<T>(data: T, saveFn: (d: T) => void, delay = 500) {
 import { playBeep } from '../services/soundService';
 import { saveBackup, readBackupFile } from '../services/backupService';
 
+const VALID_TABS = [
+  'dashboard',
+  'companies',
+  'pickup',
+  'status_update',
+  'search',
+  'sheets',
+  'unupdated_sheets',
+  'courier_return',
+  'couriers',
+  'zones',
+  'returns',
+  'archive',
+  'financial_settlement',
+  'export_excel',
+];
+
+const TAB_STORAGE_KEY = 'sh_current_tab_v7';
+
+function loadSavedTab(): string {
+  try {
+    const saved = localStorage.getItem(TAB_STORAGE_KEY);
+    return saved && VALID_TABS.includes(saved) ? saved : 'dashboard';
+  } catch {
+    return 'dashboard';
+  }
+}
+
 export const useLogisticsData = () => {
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  // الصفحة الحالية محفوظة — التحديث يعيدك لنفس الصفحة
+  const [currentTab, setCurrentTab] = useState<string>(() => loadSavedTab());
   const [orderDetailsId, setOrderDetailsId] = useState<string | null>(null);
   const [sheetDetailsNumber, setSheetDetailsNumber] = useState<string | null>(null);
   const [prevTab, setPrevTab] = useState<string>('dashboard');
@@ -91,6 +123,12 @@ export const useLogisticsData = () => {
   });
 
   const [archiveOrders, setArchiveOrders] = useState<OrderItem[]>(() => loadArchive());
+
+  // خطوط السير — تدار من المستخدم وتحفظ محليا على الجهاز
+  const [zones, setZones] = useState<string[]>(() => {
+    const saved = loadZones();
+    return saved.length > 0 ? saved : DEFAULT_ZONES;
+  });
 
   const [currentUser, setCurrentUserState] = useState<string>(() => getCurrentUser());
 
@@ -142,6 +180,7 @@ export const useLogisticsData = () => {
   useDebouncedSave(couriers, saveCouriers);
   useDebouncedSave(sheets, saveSheets);
   useDebouncedSave(archiveOrders, saveArchive);
+  useDebouncedSave(zones, saveZones);
 
   const handleSelectUser = (user: string) => {
     setCurrentUserState(user);
@@ -512,6 +551,29 @@ export const useLogisticsData = () => {
     setCouriers(prev => prev.filter(c => c.id !== id));
   }, []);
 
+  const handleAddZone = useCallback(
+    (name: string) => {
+      const clean = name.trim();
+      if (!clean) throw new Error('يرجى كتابة اسم خط السير');
+      if (zones.some(z => z.trim() === clean)) throw new Error('خط السير موجود بالفعل');
+      setZones(prev => [...prev, clean]);
+      playBeep('success');
+    },
+    [zones]
+  );
+
+  const handleDeleteZone = useCallback(
+    (name: string) => {
+      const inUse =
+        couriers.some(c => c.zone === name) ||
+        orders.some(o => o.zone === name) ||
+        sheets.some(s => s.zone === name);
+      if (inUse) throw new Error('لا يمكن حذف خط سير مستخدم في مناديب أو شحنات أو شيتات');
+      setZones(prev => prev.filter(z => z !== name));
+    },
+    [couriers, orders, sheets]
+  );
+
   const handleUpdateCourierCommission = useCallback(
     async (id: string, newCommission: number) => {
       if (DATA_MODE === 'server') {
@@ -534,24 +596,27 @@ export const useLogisticsData = () => {
   const handleSaveSheet = useCallback(
     async (newSh: SheetItem, matchedOrderIds: string[]) => {
       const timeStr = formatArabicDateTime();
+      // النسخة المعتمدة محليا — في وضع السيرفر تستبدل ببيانات السيرفر الحقيقية
+      let finalSheet = newSh;
 
       if (DATA_MODE === 'server') {
         try {
-          await serverCreateSheet({
+          const saved = await serverCreateSheet({
             ...newSh,
             orderIds: matchedOrderIds,
           });
+          finalSheet = { ...newSh, id: saved.id, sheetNumber: saved.sheetNumber, orderIds: matchedOrderIds };
         } catch (err) {
           logger.error('Failed to save sheet to server:', err);
           playBeep('error');
-          return;
+          throw err;
         }
       }
 
       setSheets(prevSheets => {
-        const upserted = upsertSheets(prevSheets, newSh);
+        const upserted = upsertSheets(prevSheets, finalSheet);
         const updatedSheets = upserted.map(s => {
-          if (s.sheetNumber === newSh.sheetNumber) return newSh;
+          if (s.sheetNumber === finalSheet.sheetNumber) return finalSheet;
           const removed = (s.orderIds || []).filter(id => !matchedOrderIds.includes(id));
           return removed.length === (s.orderIds || []).length ? s : { ...s, orderIds: removed };
         });
@@ -561,20 +626,20 @@ export const useLogisticsData = () => {
 
       setOrders(prevOrders => {
         const updatedOrders = prevOrders.map(o => {
-          if (matchedOrderIds.includes(o.id) || (newSh.orderIds || []).includes(o.id)) {
+          if (matchedOrderIds.includes(o.id) || (finalSheet.orderIds || []).includes(o.id)) {
             return {
               ...o,
-              sheetNumber: newSh.sheetNumber,
-              courierId: newSh.courierId,
-              courierName: newSh.courierName,
+              sheetNumber: finalSheet.sheetNumber,
+              courierId: finalSheet.courierId,
+              courierName: finalSheet.courierName,
               status: 'OD' as const,
               timeline: [
                 ...(o.timeline || []),
                 {
-                  title: `ضرب على المندوب (${newSh.courierName})`,
+                  title: `ضرب على المندوب (${finalSheet.courierName})`,
                   time: timeStr,
                   user: currentUser,
-                  notes: `شيت رقم ${newSh.sheetNumber} - منطقة ${newSh.zone}`,
+                  notes: `شيت رقم ${finalSheet.sheetNumber} - منطقة ${finalSheet.zone}`,
                 },
               ],
             };
@@ -672,6 +737,11 @@ export const useLogisticsData = () => {
     setOrderDetailsId(null);
     setSheetDetailsNumber(null);
     setCurrentTab(tab);
+    try {
+      localStorage.setItem(TAB_STORAGE_KEY, tab);
+    } catch {
+      // تجاهل فشل التخزين المحلي
+    }
   }, []);
 
   const handleTransferOrders = useCallback(
@@ -753,6 +823,7 @@ export const useLogisticsData = () => {
     couriers,
     sheets,
     archiveOrders,
+    zones,
     currentUser,
     detailOrders,
     handleSelectUser,
@@ -767,6 +838,8 @@ export const useLogisticsData = () => {
     handleAddCourier,
     handleDeleteCourier,
     handleUpdateCourierCommission,
+    handleAddZone,
+    handleDeleteZone,
     handleSaveSheet,
     handleBatchUpdateOrders,
     handleCreateOrder,

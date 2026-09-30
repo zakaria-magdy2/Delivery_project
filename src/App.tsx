@@ -17,14 +17,13 @@ import { SheetsPage } from './pages/Sheets/SheetsPage';
 import { UnupdatedSheetsPage } from './pages/UnupdatedSheets/UnupdatedSheetsPage';
 import { CourierReturnPage } from './pages/CourierReturn/CourierReturnPage';
 import { CouriersPage } from './pages/Couriers/CouriersPage';
+import { ZonesPage } from './pages/Zones/ZonesPage';
 import { ReturnsPage } from './pages/Returns/ReturnsPage';
 import { ArchivePage } from './pages/Archive/ArchivePage';
 import { FinancialSettlementPage } from './pages/FinancialSettlement/FinancialSettlementPage';
 import { ExportPage } from './pages/Export/ExportPage';
 import { OrderDetailsPage } from './pages/OrderDetails/OrderDetailsPage';
 import { SheetDetailPage } from './pages/SheetDetails/SheetDetailPage';
-
-import { DEFAULT_ZONES } from './utils/constants';
 
 const getHashDetail = (): { type: 'order' | 'sheet' | null; value: string | null } => {
   try {
@@ -83,6 +82,9 @@ const AppContent: React.FC = () => {
     handleAddCourier,
     handleDeleteCourier,
     handleUpdateCourierCommission,
+    zones,
+    handleAddZone,
+    handleDeleteZone,
     handleSaveSheet,
     handleBatchUpdateOrders,
     handleTransferOrders,
@@ -200,7 +202,7 @@ const AppContent: React.FC = () => {
                     <ErrorBoundary fallbackTitle="تعذر فتح شاشة رفع شيت البيك أب">
                       <PickupPage
                         companies={companies}
-                        zones={DEFAULT_ZONES}
+                        zones={zones}
                         currentUser={currentUser}
                         onImportOrders={handleImportPickupOrders}
                       />
@@ -231,7 +233,7 @@ const AppContent: React.FC = () => {
                         sheets={sheets}
                         couriers={couriers}
                         orders={orders}
-                        zones={DEFAULT_ZONES}
+                        zones={zones}
                         onSaveSheet={handleSaveSheet}
                         onViewSheetDetails={openSheetDetails}
                       />
@@ -269,10 +271,24 @@ const AppContent: React.FC = () => {
                     <ErrorBoundary fallbackTitle="تعذر فتح شاشة المناديب والعمولات">
                       <CouriersPage
                         couriers={couriers}
-                        zones={DEFAULT_ZONES}
+                        zones={zones}
                         onAddCourier={handleAddCourier}
                         onDeleteCourier={handleDeleteCourier}
                         onUpdateCourierCommission={handleUpdateCourierCommission}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'zones' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة خطوط السير">
+                      <ZonesPage
+                        zones={zones}
+                        couriersCountByZone={couriers.reduce<Record<string, number>>((acc, c) => {
+                          acc[c.zone] = (acc[c.zone] || 0) + 1;
+                          return acc;
+                        }, {})}
+                        onAddZone={handleAddZone}
+                        onDeleteZone={handleDeleteZone}
                       />
                     </ErrorBoundary>
                   )}

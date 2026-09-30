@@ -22,6 +22,7 @@ const STORAGE_KEYS = {
   COMPANIES: 'sh_companies_v7',
   CURRENT_USER: 'sh_current_user_v7',
   ARCHIVE: 'sh_archive_v7',
+  ZONES: 'sh_zones_v7',
 } as const;
 
 // قراءة آمنة من localStorage مع معالجة الأخطاء
@@ -101,6 +102,18 @@ export const saveSheets = (sheets: SheetItem[]): void => {
   } catch (e) {
     logger.error('Failed to save sheets to storage', e);
     throw new Error('فشل حفظ بيانات الشيتات في الذاكرة المحلية');
+  }
+};
+
+// ===================== خطوط السير (المناطق) =====================
+export const loadZones = (): string[] => safeParse<string[]>(STORAGE_KEYS.ZONES, []);
+
+export const saveZones = (zones: string[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEYS.ZONES, JSON.stringify(zones));
+  } catch (e) {
+    logger.error('Failed to save zones to storage', e);
+    throw new Error('فشل حفظ خطوط السير في الذاكرة المحلية');
   }
 };
 
