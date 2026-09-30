@@ -227,7 +227,8 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 : 'رفض العميل استلام الطرد ودفع مصاريف الشحن فقط'
             : o.partialDetails,
           reverseWaybill: isPartialReturn ? `${o.waybill}R` : o.reverseWaybill,
-          deliveredAt: newStatus === 'OK' && o.status !== 'OK' ? timeStr : o.deliveredAt,
+          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق
+          deliveredAt: newStatus === 'OK' && o.status !== 'OK' ? new Date().toISOString() : o.deliveredAt,
           timeline: [
             ...(o.timeline || []),
             {

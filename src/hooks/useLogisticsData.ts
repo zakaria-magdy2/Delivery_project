@@ -665,27 +665,31 @@ export const useLogisticsData = () => {
         })
       );
       const succeededIds = new Set<string>();
+      const failureReasons = new Set<string>();
       results.forEach((r, i) => {
         if (r.status === 'fulfilled') {
           succeededIds.add(updatedOrders[i].id);
         } else {
           logger.error(`Update failed for order ${updatedOrders[i].waybill}:`, r.reason);
+          failureReasons.add(r.reason instanceof Error ? r.reason.message : 'خطأ غير معروف');
         }
       });
       const failedCount = updatedOrders.length - succeededIds.size;
       if (failedCount > 0) {
         logger.warn(`Batch update: ${failedCount} orders failed on server`);
       }
+      const reasonText =
+        failureReasons.size > 0
+          ? ` — السبب: ${[...failureReasons].join('، ')}`
+          : ' — تحقق من الاتصال وأعد المحاولة';
       // إظهار الفشل للمستخدم بدلا من ادعاء النجاح — وإلا يرى الحالة متغيرة وهي لم تتغير
       if (succeededIds.size === 0) {
         playBeep('error');
-        throw new Error(`فشل تحديث ${failedCount} بوليصة على السيرفر — تحقق من الاتصال وأعد المحاولة`);
+        throw new Error(`فشل تحديث ${failedCount} بوليصة على السيرفر${reasonText}`);
       }
       if (failedCount > 0) {
         playBeep('error');
-        throw new Error(
-          `تم تحديث ${succeededIds.size} بوليصة وفشل تحديث ${failedCount} على السيرفر — أعد محاولة الفاشلة`
-        );
+        throw new Error(`تم تحديث ${succeededIds.size} بوليصة وفشل تحديث ${failedCount}${reasonText}`);
       }
       const map = new Map(updatedOrders.filter(o => succeededIds.has(o.id)).map(u => [u.id, u]));
       setOrders(prev => {

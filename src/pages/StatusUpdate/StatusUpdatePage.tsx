@@ -256,7 +256,8 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
               : order.sheetNumber,
           reverseWaybill,
           partialDetails: partialDetails || order.partialDetails,
-          deliveredAt: newStatus === 'OK' ? timeStr : order.deliveredAt,
+          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق
+          deliveredAt: newStatus === 'OK' ? new Date().toISOString() : order.deliveredAt,
           timeline: [
             ...(order.timeline || []),
             {
