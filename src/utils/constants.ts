@@ -12,6 +12,14 @@ export const DEFAULT_USERS = [
 
 export const DEFAULT_ZONES: string[] = ['الإسماعيلية', 'بورسعيد', 'السويس', 'القنطرة', 'التل الكبير'];
 
+export const QUICK_NOTES: string[] = [
+  'لا يرد باستمرار',
+  'مغلق',
+  'غير موجود بالخدمة',
+  'مشغول باستمرار',
+  'رفض الاستلام',
+];
+
 export const DEFAULT_COMPANIES: CompanyItem[] = [
   {
     id: 'comp-1',

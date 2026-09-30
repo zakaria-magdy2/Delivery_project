@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
 import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
+import { QUICK_NOTES } from '../../utils/constants';
 import { formatArabicDateTime } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 import { sanitizeInput } from '../../security/sanitizer';
@@ -11,6 +12,8 @@ export type SheetDetailAction = {
   amount: number;
   cancelReason: string;
   postponeDate: string;
+  notes: string;
+  quickNote: string;
 };
 
 export interface SheetDetailPanelProps {
@@ -51,6 +54,8 @@ const initialBulkAction: SheetDetailAction = {
   amount: 0,
   cancelReason: '',
   postponeDate: '',
+  notes: '',
+  quickNote: '',
 };
 
 export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
@@ -207,6 +212,12 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           newStatus = 'FOLLOW';
           notes = 'متابعة — الأوردر بالمكتب والعميل لا يرد';
         }
+
+        // إلحاق الملاحظات اليدوية والسريعة بسجل العملية
+        const userNotes = sanitizeInput(bulkAction.notes || '');
+        const quickNote = bulkAction.quickNote || '';
+        const extraNotes = [userNotes, quickNote].filter(Boolean).join(' — ');
+        if (extraNotes) notes = notes ? `${notes} — ${extraNotes}` : extraNotes;
 
         const isPartialReturn =
           newStatus === 'OK' &&
@@ -370,11 +381,10 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 const isSelectable = selectableFilterFn(o);
                 const isUpdated = o.status !== 'OD';
 
+                // الأوردرات المحدثة سابقا: صف أخضر كامل دائما بدون نظام الشطرنج
                 let rowClass = isSelectable ? 'hover:bg-[#fbfbfa]' : 'bg-[#fbfbfa]/50 opacity-60';
                 if (highlightUpdatedOrders && isUpdated) {
-                  rowClass = isChecked
-                    ? 'bg-emerald-200/90 text-emerald-950 font-bold'
-                    : 'bg-emerald-100 hover:bg-emerald-200/80 text-emerald-950 font-bold border-b border-emerald-300';
+                  rowClass = 'bg-emerald-200 text-emerald-950 font-bold';
                 } else if (isChecked) {
                   rowClass = accentRow;
                 }
@@ -414,15 +424,12 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                     <td className="p-3 text-zinc-600 font-normal">
                       {o.address} ({o.zone})
                     </td>
-                    <td className="p-3 text-center font-mono font-semibold text-zinc-900">{o.codAmount}</td>
+                    <td className="p-3 text-center font-mono font-semibold text-zinc-900">
+                      {o.status === 'OK' ? (o.collectedAmount ?? o.codAmount) : o.codAmount}
+                    </td>
                     <td className="p-3 text-center">
                       <div className="inline-flex items-center gap-1.5 justify-center">
                         <StatusBadge status={o.status} subStatus={o.subStatus} />
-                        {isUpdated && (
-                          <span className="px-1.5 py-0.5 bg-emerald-200 text-emerald-900 text-[10px] rounded font-bold shadow-sm whitespace-nowrap">
-                            ✓ مُحدَّث
-                          </span>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -540,6 +547,33 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
               />
             </div>
           )}
+
+          <div className="space-y-1.5">
+            <label className="block text-zinc-700">ملاحظات سريعة:</label>
+            <select
+              value={bulkAction.quickNote || ''}
+              onChange={e => setBulkAction(prev => ({ ...prev, quickNote: e.target.value }))}
+              className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
+            >
+              <option value="">-- اختر ملاحظة سريعة --</option>
+              {QUICK_NOTES.map(q => (
+                <option key={q} value={q}>
+                  {q}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-zinc-700">ملاحظات وتفاصيل:</label>
+            <textarea
+              value={bulkAction.notes || ''}
+              onChange={e => setBulkAction(prev => ({ ...prev, notes: e.target.value }))}
+              placeholder="اكتب أي تفاصيل إضافية هنا..."
+              rows={2}
+              className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg text-xs font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
+            />
+          </div>
 
           <div>
             <button

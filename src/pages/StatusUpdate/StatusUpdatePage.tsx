@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useRef } from 'react';
 import type { OrderItem, CourierItem } from '../../types';
 import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
+import { QUICK_NOTES } from '../../utils/constants';
 import { sanitizeWaybill, sanitizeInput } from '../../security/sanitizer';
 import { formatArabicDateTime } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
@@ -379,6 +380,7 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                   {rows.map(row => {
                     const order = row.order;
                     const lastActivity = getLastActivityDate(order);
+                    const wasUpdatedBefore = (order.timeline?.length || 0) > 1;
                     let details = '';
                     if (order.subStatus === 'PARTIAL') {
                       details = `تسليم جزئي — ${order.partialDetails || ''}`;
@@ -400,7 +402,14 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                     }
 
                     return (
-                      <tr key={order.id} className="hover:bg-[#fbfbfa] cursor-pointer">
+                      <tr
+                        key={order.id}
+                        className={`cursor-pointer transition-colors ${
+                          wasUpdatedBefore
+                            ? 'bg-emerald-200 text-emerald-950 font-bold'
+                            : 'hover:bg-[#fbfbfa]'
+                        }`}
+                      >
                         <td className="p-3">
                           <button
                             onClick={() => onViewDetails(order.id)}
@@ -417,7 +426,9 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                           {order.status === 'POSTPONED' ? 'مؤجل' : order.status}
                         </td>
                         <td className="p-3 text-center font-mono font-medium text-zinc-800">
-                          {order.codAmount}
+                          {order.status === 'OK'
+                            ? (order.collectedAmount ?? order.codAmount)
+                            : order.codAmount}
                         </td>
                         <td className="p-3 text-center text-[11px] font-mono text-zinc-500">
                           {formatDate(order.shippingDate)}
@@ -465,11 +476,11 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                   className="w-full bg-white border border-zinc-200 p-1.5 rounded text-[11px] text-zinc-800 focus:border-zinc-300 focus:outline-none"
                 >
                   <option value="">-- اختر ملاحظة سريعة --</option>
-                  <option value="لا يرد باستمرار">لا يرد باستمرار</option>
-                  <option value="مغلق">مغلق</option>
-                  <option value="غير موجود بالخدمة">غير موجود بالخدمة</option>
-                  <option value="مشغول باستمرار">مشغول باستمرار</option>
-                  <option value="رفض الاستلام">رفض الاستلام</option>
+                  {QUICK_NOTES.map(q => (
+                    <option key={q} value={q}>
+                      {q}
+                    </option>
+                  ))}
                 </select>
               </div>
 

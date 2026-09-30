@@ -157,6 +157,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                 </tr>
               ) : (
                 sheetOrders.map((o, idx) => {
+                  const isUpdated = o.status !== 'OD';
                   const subDetail =
                     o.status === 'OK' && o.subStatus === 'PARTIAL'
                       ? 'تسليم جزئي'
@@ -172,7 +173,12 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                                 ? 'رفض استلام'
                                 : '-';
                   return (
-                    <tr key={o.id} className="hover:bg-[#fbfbfa] transition-colors">
+                    <tr
+                      key={o.id}
+                      className={`transition-colors ${
+                        isUpdated ? 'bg-emerald-200 text-emerald-950 font-bold' : 'hover:bg-[#fbfbfa]'
+                      }`}
+                    >
                       <td className="p-3 text-zinc-400 font-mono">{idx + 1}</td>
                       <td className="p-3">
                         <button
@@ -188,7 +194,9 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                         {o.address} ({o.zone})
                       </td>
                       <td className="p-3 text-zinc-700">{o.companyName || o.senderName || '-'}</td>
-                      <td className="p-3 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
+                      <td className="p-3 text-center font-mono font-bold text-zinc-900">
+                        {o.status === 'OK' ? (o.collectedAmount ?? o.codAmount) : o.codAmount}
+                      </td>
                       <td className="p-3 text-center">
                         <span
                           className={`px-2 py-0.5 rounded text-[11px] font-bold ${
