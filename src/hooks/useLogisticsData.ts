@@ -428,7 +428,10 @@ export const useLogisticsData = () => {
 
   const handleAddCompany = useCallback(async (newComp: CompanyItem) => {
     if (DATA_MODE === 'server') {
-      const saved = await serverSaveCompany(newComp);
+      // إزالة المعرف المحلي المؤقت حتى يسلك مسار الإنشاء وليس التحديث
+      const { id: _tempId, ...payload } = newComp;
+      void _tempId;
+      const saved = await serverSaveCompany(payload);
       setCompanies(prev => [saved, ...prev]);
       return;
     }
@@ -490,7 +493,10 @@ export const useLogisticsData = () => {
 
   const handleAddCourier = useCallback(async (newCourier: CourierItem) => {
     if (DATA_MODE === 'server') {
-      const saved = await serverSaveCourier(newCourier);
+      // إزالة المعرف المحلي المؤقت حتى يسلك مسار الإنشاء وليس التحديث
+      const { id: _tempId, ...payload } = newCourier;
+      void _tempId;
+      const saved = await serverSaveCourier(payload);
       setCouriers(prev => [...prev, saved]);
       return;
     }
