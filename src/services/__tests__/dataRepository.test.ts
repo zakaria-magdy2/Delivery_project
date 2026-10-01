@@ -3,6 +3,7 @@ import {
   bulkImportOrders,
   canUpdateStatus,
   getOkCourierBlockReason,
+  hasUpdateHistory,
   upsertSheets,
   getNextSheetNumber,
   getCurrentUser,
@@ -137,6 +138,33 @@ describe('canUpdateStatus', () => {
     expect(canUpdateStatus('CANCELLED', 'OK')).toBe(true);
     expect(canUpdateStatus('COLLECTED', 'OK')).toBe(false);
     expect(canUpdateStatus('RETURNED_TO_SENDER', 'OK')).toBe(false);
+  });
+});
+
+describe('hasUpdateHistory', () => {
+  it('يعتبر المتغير الحالة محدثا', () => {
+    expect(hasUpdateHistory({ status: 'OK', timeline: [] })).toBe(true);
+    expect(hasUpdateHistory({ status: 'POSTPONED', timeline: [] })).toBe(true);
+  });
+
+  it('لا يعتبر التوزيع وحده تحديثا', () => {
+    expect(hasUpdateHistory({ status: 'BL', timeline: [] })).toBe(false);
+    expect(
+      hasUpdateHistory({
+        status: 'OD',
+        timeline: [{ title: 'استلام الشحنة بالفرع' }, { title: 'ضرب على المندوب (أحمد)' }],
+      })
+    ).toBe(false);
+  });
+
+  it('يعتبر المنقول والمعدل محدثا', () => {
+    expect(
+      hasUpdateHistory({
+        status: 'OD',
+        timeline: [{ title: 'استلام الشحنة بالفرع' }, { title: 'نقل من شيت 1 إلى شيت 2' }],
+      })
+    ).toBe(true);
+    expect(hasUpdateHistory({ status: 'BL', timeline: [{ title: 'تأجيل لتاريخ x' }] })).toBe(true);
   });
 });
 

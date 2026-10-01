@@ -211,6 +211,22 @@ export const canUpdateStatus = (from: OrderStatus, to: OrderStatus): boolean => 
   return false;
 };
 
+// هل الأوردر واخد أبديت فعلا؟ أي تغيير حالة بعد الاستلام والتوزيع
+// ملاحظة: التوزيع على المندوب وحده ليس تحديثا — النقل وأي تغيير بعده تحديث
+export const hasUpdateHistory = (order: {
+  status: string;
+  timeline?: Array<{ title?: string }>;
+}): boolean => {
+  if (order.status !== 'BL' && order.status !== 'OD') return true;
+  const events = order.timeline || [];
+  return events.some(e => {
+    const title = e.title || '';
+    if (title.includes('استلام الشحنة')) return false;
+    if (title.startsWith('ضرب على المندوب')) return false;
+    return true;
+  });
+};
+
 // الأوكيه يشترط وجود مندوب على الأوردر حتى تحسب الحسابات على المندوب الصحيح
 export const getOkCourierBlockReason = (order: {
   waybill: string;

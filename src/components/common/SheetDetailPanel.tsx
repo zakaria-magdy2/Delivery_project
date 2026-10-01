@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
-import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
+import { canUpdateStatus, getOkCourierBlockReason, hasUpdateHistory } from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
 import { STATUS_COLORS, STATUS_LETTERS } from '../../utils/orderStatus';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
@@ -383,8 +383,8 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
               {orders.map(o => {
                 const isChecked = selectedOrderIds.includes(o.id);
                 const isSelectable = selectableFilterFn(o);
-                // الأخضر فقط للأوردرات التي تغيرت حالتها بعد التوزيع — التوزيع وحده ليس تحديثا
-                const isUpdated = o.status !== 'BL' && o.status !== 'OD';
+                // الأخضر فقط للأوردرات المحدثة فعلا — حسب الحالة وسجل الرحلة معا
+                const isUpdated = hasUpdateHistory(o);
 
                 // الأوردرات المحدثة سابقا: صف أخضر كامل دائما بدون نظام الشطرنج
                 // والمحدد منها يأخذ درجة أغمق حتى يظهر التحديد فوق الأخضر
