@@ -6,6 +6,34 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
 export class SheetController {
+  // Resolve courierId by id, then by name, else auto-create — shared by create/upsert
+  private async resolveCourierId(
+    courierId: string | undefined,
+    courierName: string,
+    zone: string
+  ): Promise<string> {
+    if (courierId && courierId.trim() !== '') {
+      try {
+        const courierExists = await prisma.courier.findUnique({ where: { id: courierId } });
+        if (courierExists) return courierId;
+      } catch {
+        // fall through to name lookup
+      }
+    }
+
+    const byName = await prisma.courier.findFirst({ where: { name: courierName } });
+    if (byName) return byName.id;
+
+    const createdCour = await prisma.courier.create({
+      data: {
+        name: courierName || 'مندوب عام',
+        phone: '01000000000',
+        zone: zone || 'العامة',
+        commission: 20,
+      },
+    });
+    return createdCour.id;
+  }
   getSheets = asyncHandler(async (req: Request, res: Response) => {
     const filters = {
       courierId: req.query.courierId as string | undefined,
@@ -45,32 +73,7 @@ export class SheetController {
   createSheet = asyncHandler(async (req: Request, res: Response) => {
     const data = schemas.sheetCreate.parse(req.body);
 
-    let courierId = data.courierId;
-    let courierExists = null;
-    if (courierId && courierId.trim() !== '') {
-      try {
-        courierExists = await prisma.courier.findUnique({ where: { id: courierId } });
-      } catch {
-        courierExists = null;
-      }
-    }
-
-    if (!courierExists) {
-      const byName = await prisma.courier.findFirst({ where: { name: data.courierName } });
-      if (byName) {
-        courierId = byName.id;
-      } else {
-        const createdCour = await prisma.courier.create({
-          data: {
-            name: data.courierName || 'مندوب عام',
-            phone: '01000000000',
-            zone: data.zone || 'العامة',
-            commission: 20,
-          },
-        });
-        courierId = createdCour.id;
-      }
-    }
+    const courierId = await this.resolveCourierId(data.courierId, data.courierName, data.zone);
 
     const sheet = await sheetService.create({
       sheetNumber: data.sheetNumber,
@@ -86,32 +89,7 @@ export class SheetController {
   upsertSheet = asyncHandler(async (req: Request, res: Response) => {
     const data = schemas.sheetCreate.parse(req.body);
 
-    let courierId = data.courierId;
-    let courierExists = null;
-    if (courierId && courierId.trim() !== '') {
-      try {
-        courierExists = await prisma.courier.findUnique({ where: { id: courierId } });
-      } catch {
-        courierExists = null;
-      }
-    }
-
-    if (!courierExists) {
-      const byName = await prisma.courier.findFirst({ where: { name: data.courierName } });
-      if (byName) {
-        courierId = byName.id;
-      } else {
-        const createdCour = await prisma.courier.create({
-          data: {
-            name: data.courierName || 'مندوب عام',
-            phone: '01000000000',
-            zone: data.zone || 'العامة',
-            commission: 20,
-          },
-        });
-        courierId = createdCour.id;
-      }
-    }
+    const courierId = await this.resolveCourierId(data.courierId, data.courierName, data.zone);
 
     const sheet = await sheetService.upsert({
       sheetNumber: data.sheetNumber,

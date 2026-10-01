@@ -2,6 +2,7 @@ import React, { useState, useCallback } from 'react';
 import type { OrderItem } from '../../types';
 import { sanitizeInput } from '../../security/sanitizer';
 import { toDateOnly } from '../../utils/dateUtils';
+import { STATUS_COLORS, STATUS_LETTERS } from '../../utils/orderStatus';
 import { UnifiedOrderTable } from '../../components/common/UnifiedOrderTable';
 
 interface SearchPageProps {
@@ -114,28 +115,8 @@ export const SearchPage: React.FC<SearchPageProps> = ({ orders, onViewDetails })
       key: 'status',
       header: 'الحالة',
       render: (order: OrderItem) => {
-        const colors: Record<string, string> = {
-          BL: 'bg-zinc-100 text-zinc-700',
-          OD: 'bg-amber-50 text-amber-800',
-          OK: 'bg-emerald-50 text-emerald-800',
-          CANCELLED: 'bg-rose-50 text-rose-800',
-          CR: 'bg-orange-50 text-orange-800',
-          COLLECTED: 'bg-zinc-100 text-zinc-700',
-          RETURNED_TO_SENDER: 'bg-rose-50 text-rose-800',
-          POSTPONED: 'bg-purple-50 text-purple-800',
-          FOLLOW: 'bg-zinc-100 text-zinc-700',
-        };
-        const labels: Record<string, string> = {
-          BL: 'BL',
-          OD: 'OD',
-          OK: 'OK',
-          CANCELLED: 'CANCELLED',
-          CR: 'CR',
-          COLLECTED: 'COLLECTED',
-          RETURNED_TO_SENDER: 'مرتجع',
-          POSTPONED: 'مؤجل',
-          FOLLOW: 'FOLLOW',
-        };
+        const colors: Record<string, string> = STATUS_COLORS;
+        const labels: Record<string, string> = STATUS_LETTERS;
         return (
           <span
             className={`px-2 py-0.5 rounded text-[11px] font-bold ${colors[order.status] || 'bg-zinc-200 text-zinc-800'}`}

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
 import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
+import { STATUS_COLORS, STATUS_LETTERS } from '../../utils/orderStatus';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 import { sanitizeInput } from '../../security/sanitizer';
@@ -658,35 +659,8 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
   );
 };
 
-const STATUS_LETTERS: Record<string, string> = {
-  BL: 'BL',
-  OD: 'OD',
-  OK: 'OK',
-  CANCELLED: 'CANCELLED',
-  CR: 'CR',
-  COLLECTED: 'COLLECTED',
-  RETURNED_TO_SENDER: 'مرتجع',
-  POSTPONED: 'مؤجل',
-  FOLLOW: 'FOLLOW',
-};
-
 const StatusBadge: React.FC<{ status: string; subStatus?: string }> = ({ status }) => {
-  const color =
-    status === 'OK'
-      ? 'bg-emerald-50 text-emerald-800'
-      : status === 'OD'
-        ? 'bg-amber-50 text-amber-800'
-        : status === 'CANCELLED'
-          ? 'bg-rose-50 text-rose-800'
-          : status === 'CR'
-            ? 'bg-orange-50 text-orange-800'
-            : status === 'POSTPONED'
-              ? 'bg-purple-50 text-purple-800'
-              : status === 'COLLECTED'
-                ? 'bg-sky-50 text-sky-800'
-                : status === 'FOLLOW'
-                  ? 'bg-indigo-50 text-indigo-800'
-                  : 'bg-zinc-100 text-zinc-700';
+  const color = STATUS_COLORS[status] || 'bg-zinc-100 text-zinc-700';
 
   return (
     <span className={`px-2.5 py-1 rounded text-[11px] font-semibold ${color}`}>

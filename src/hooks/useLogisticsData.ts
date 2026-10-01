@@ -16,7 +16,6 @@ import {
   saveZones,
   upsertSheets,
   bulkImportOrders,
-  createOrder,
   getCurrentUser,
   setCurrentUser,
   exportSnapshot,
@@ -35,7 +34,6 @@ import {
 import {
   serverLoadOrders,
   serverLoadArchive,
-  serverCreateOrder,
   serverBulkCreateOrders,
   serverUpdateOrderStatus,
   serverUpdateOrder,
@@ -233,17 +231,6 @@ export const useLogisticsData = () => {
       setSheetDetailsNumber(null);
     } else {
       window.open(`#/order/${id}`, '_blank');
-    }
-  };
-
-  const openSheetDetails = (sheetNumber: string) => {
-    const isElectron = typeof window !== 'undefined' && window.electronAPI;
-    if (isElectron) {
-      setPrevTab(currentTab);
-      setSheetDetailsNumber(sheetNumber);
-      setOrderDetailsId(null);
-    } else {
-      window.open(`#/sheet/${sheetNumber}`, '_blank');
     }
   };
 
@@ -709,34 +696,6 @@ export const useLogisticsData = () => {
     }
   }, []);
 
-  const handleCreateOrder = useCallback(async (newOrder: OrderItem) => {
-    if (DATA_MODE === 'server') {
-      try {
-        // استخدام بيانات السيرفر الحقيقية حتى لا يختلف المعرف المحلي عن السيرفر
-        const saved = await serverCreateOrder(newOrder);
-        setOrders(prev => [saved, ...prev]);
-        playBeep('success');
-        return { added: true, order: saved, message: 'تم الإضافة بنجاح' };
-      } catch (err) {
-        logger.error('Failed to create order on server:', err);
-        playBeep('error');
-        return {
-          added: false,
-          order: newOrder,
-          message: `فشل الحفظ: ${err instanceof Error ? err.message : 'خطأ'}`,
-        };
-      }
-    }
-    const result = createOrder(newOrder);
-    if (result.added) {
-      setOrders(prev => [result.order, ...prev]);
-      playBeep('success');
-    } else {
-      playBeep('error');
-    }
-    return result;
-  }, []);
-
   const handleResetData = useCallback(() => {
     if (DATA_MODE === 'server') {
       alert('في وضع السيرفر، إعادة تعيين البيانات غير متاحة. البيانات محفوظة على الخادم.');
@@ -904,7 +863,6 @@ export const useLogisticsData = () => {
     isDataLoading,
     orderDetailsId,
     sheetDetailsNumber,
-    openSheetDetails,
     handleSelectTab,
     openDetails,
     closeDetails,
@@ -932,7 +890,6 @@ export const useLogisticsData = () => {
     handleDeleteZone,
     handleSaveSheet,
     handleBatchUpdateOrders,
-    handleCreateOrder,
     handleTransferOrders,
     handleResetData,
   };
