@@ -387,11 +387,15 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 const isUpdated = o.status !== 'BL' && o.status !== 'OD';
 
                 // الأوردرات المحدثة سابقا: صف أخضر كامل دائما بدون نظام الشطرنج
+                // والمحدد منها يأخذ درجة أغمق حتى يظهر التحديد فوق الأخضر
                 let rowClass = isSelectable ? 'hover:bg-[#fbfbfa]' : 'bg-[#fbfbfa]/50 opacity-60';
-                if (highlightUpdatedOrders && isUpdated) {
+                if (isChecked) {
+                  rowClass =
+                    highlightUpdatedOrders && isUpdated
+                      ? 'bg-emerald-300 text-emerald-950 font-bold'
+                      : accentRow;
+                } else if (highlightUpdatedOrders && isUpdated) {
                   rowClass = 'bg-emerald-200 text-emerald-950 font-bold';
-                } else if (isChecked) {
-                  rowClass = accentRow;
                 }
 
                 return (
