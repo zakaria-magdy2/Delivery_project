@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import type { OrderItem } from '../../types';
 import { sanitizeInput } from '../../security/sanitizer';
+import { toDateOnly } from '../../utils/dateUtils';
 import { UnifiedOrderTable } from '../../components/common/UnifiedOrderTable';
 
 interface SearchPageProps {
@@ -162,7 +163,8 @@ export const SearchPage: React.FC<SearchPageProps> = ({ orders, onViewDetails })
         }
         if (order.status === 'POSTPONED') {
           const parts = [];
-          if (order.postponedUntil) parts.push(`مؤجل حتى ${order.postponedUntil}`);
+          const postDate = toDateOnly(order.postponedUntil);
+          if (postDate) parts.push(`مؤجل لـ ${postDate}`);
           if (order.holdReason) parts.push(order.holdReason);
           if (parts.length > 0) {
             return <span className="text-[11px] text-zinc-600">{parts.join(' — ')}</span>;

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { OrderItem } from '../../types';
+import { formatDisplayDateTime } from '../../utils/dateUtils';
 
 interface OrderDetailsPageProps {
   orderId: string;
@@ -145,7 +146,9 @@ export const OrderDetailsPage: React.FC<OrderDetailsPageProps> = ({ orderId, ord
             <div key={idx} className="bg-[#fbfbfa] p-3.5 rounded-lg border border-zinc-200 space-y-1">
               <div className="flex justify-between items-center">
                 <strong className="text-zinc-900 font-bold">{item.title}</strong>
-                <span className="font-mono text-zinc-500 text-[11px]">{item.time}</span>
+                <span className="font-mono text-zinc-500 text-[11px]">
+                  {formatDisplayDateTime(item.time)}
+                </span>
               </div>
               <div className="text-zinc-600">
                 بواسطة: <strong className="text-blue-900">{item.user}</strong>

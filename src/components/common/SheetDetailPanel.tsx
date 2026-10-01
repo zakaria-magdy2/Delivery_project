@@ -33,6 +33,8 @@ export interface SheetDetailPanelProps {
   accent?: 'amber' | 'blue';
   /** show transfer button */
   showTransfer?: boolean;
+  /** transfer target input: 'select' = choose existing sheet, 'input' = type sheet number (auto-created if missing) */
+  transferTargetMode?: 'select' | 'input';
   /** all sheets for transfer dropdown */
   allSheets?: SheetItem[];
   /** all couriers for transfer info */
@@ -70,6 +72,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
   showPostponed = false,
   accent = 'blue',
   showTransfer = false,
+  transferTargetMode = 'select',
   allSheets = [],
   allCouriers = [],
   highlightUpdatedOrders = true,
@@ -602,24 +605,36 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           </div>
           <div className="flex items-end gap-4 text-xs font-bold">
             <div className="flex-1 space-y-1.5">
-              <label className="block text-zinc-700">اختر الشيت الهدف:</label>
-              <select
-                value={transferSheetNumber}
-                onChange={e => setTransferSheetNumber(e.target.value)}
-                className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
-              >
-                <option value="">-- اختر شيت --</option>
-                {allSheets
-                  .filter(s => s.sheetNumber !== sheetNumber)
-                  .map(s => {
-                    const courier = allCouriers.find(c => c.id === s.courierId);
-                    return (
-                      <option key={s.id} value={s.sheetNumber}>
-                        شيت {s.sheetNumber} — {s.courierName || courier?.name || ''} ({s.date})
-                      </option>
-                    );
-                  })}
-              </select>
+              <label className="block text-zinc-700">
+                {transferTargetMode === 'input' ? 'اكتب رقم الشيت الهدف:' : 'اختر الشيت الهدف:'}
+              </label>
+              {transferTargetMode === 'input' ? (
+                <input
+                  type="text"
+                  value={transferSheetNumber}
+                  onChange={e => setTransferSheetNumber(e.target.value)}
+                  placeholder="مثال: 15 — ينشأ تلقائيا لو غير موجود"
+                  className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg font-mono font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
+                />
+              ) : (
+                <select
+                  value={transferSheetNumber}
+                  onChange={e => setTransferSheetNumber(e.target.value)}
+                  className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
+                >
+                  <option value="">-- اختر شيت --</option>
+                  {allSheets
+                    .filter(s => s.sheetNumber !== sheetNumber)
+                    .map(s => {
+                      const courier = allCouriers.find(c => c.id === s.courierId);
+                      return (
+                        <option key={s.id} value={s.sheetNumber}>
+                          شيت {s.sheetNumber} — {s.courierName || courier?.name || ''} ({s.date})
+                        </option>
+                      );
+                    })}
+                </select>
+              )}
             </div>
             <div>
               <button

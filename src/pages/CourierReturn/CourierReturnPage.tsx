@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { SheetItem, CourierItem, OrderItem } from '../../types';
 import { getSheetOrders } from '../../services/dataRepository';
+import { toDateOnly } from '../../utils/dateUtils';
 import { SheetDetailPanel } from '../../components/common/SheetDetailPanel';
 
 interface CourierReturnPageProps {
@@ -39,7 +40,7 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
   const filteredSheets = useMemo(() => {
     return allSheetsData.filter(item => {
       if (filterCourierId !== 'ALL' && item.sheet.courierId !== filterCourierId) return false;
-      if (filterDate && item.sheet.date !== filterDate) return false;
+      if (filterDate && toDateOnly(item.sheet.date) !== filterDate) return false;
       return true;
     });
   }, [allSheetsData, filterCourierId, filterDate]);
@@ -214,7 +215,9 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
                         <td className="p-4 text-center font-mono font-semibold text-zinc-900">
                           {item.totalCod.toLocaleString()} ج.م
                         </td>
-                        <td className="p-4 text-center font-mono text-zinc-500">{item.sheet.date}</td>
+                        <td className="p-4 text-center font-mono text-zinc-500">
+                          {toDateOnly(item.sheet.date)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

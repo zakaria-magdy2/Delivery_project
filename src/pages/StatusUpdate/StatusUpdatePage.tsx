@@ -3,7 +3,7 @@ import type { OrderItem, CourierItem } from '../../types';
 import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
 import { sanitizeWaybill, sanitizeInput } from '../../security/sanitizer';
-import { formatArabicDateTime } from '../../utils/dateUtils';
+import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 
 type MainAction = 'OK' | 'OD' | 'CR' | 'CANCELLED' | 'POSTPONED' | 'FOLLOW' | '';
@@ -389,7 +389,8 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                     } else if (order.subStatus === 'EXCHANGE') {
                       details = `استبدال — ${order.partialDetails || ''}`;
                     } else if (order.status === 'POSTPONED') {
-                      details = `تأجيل لتاريخ ${order.postponedUntil || ''}`;
+                      const postDate = toDateOnly(order.postponedUntil);
+                      details = postDate ? `مؤجل لـ ${postDate}` : 'مؤجل';
                     } else if (order.status === 'FOLLOW') {
                       // فولو: نعرض الملاحظات المضافة فقط (من القائمة السريعة + ملاحظات يدوية)
                     } else if (order.holdReason) {

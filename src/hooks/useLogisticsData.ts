@@ -42,6 +42,8 @@ import {
   serverLoadSheets,
   serverCreateSheet,
   serverTransferOrders,
+  serverGetSheetByNumber,
+  serverDeleteSheet,
 } from '../services/serverOrders';
 import {
   DEFAULT_COMPANIES,
@@ -761,64 +763,137 @@ export const useLogisticsData = () => {
 
   const handleTransferOrders = useCallback(
     async (orderIds: string[], targetSheetNumber: string, sourceSheetNumber?: string) => {
-      const targetSheet = sheets.find(s => s.sheetNumber === targetSheetNumber);
-      if (!targetSheet) return;
+      const targetNum = targetSheetNumber.trim();
+      if (!targetNum) throw new Error('اكتب رقم الشيت الهدف أولاً');
+      const sourceNum = sourceSheetNumber || orders.find(o => orderIds.includes(o.id))?.sheetNumber || '';
+      if (sourceNum && sourceNum === targetNum) throw new Error('الشيت الهدف هو نفس الشيت الحالي');
+      if (orderIds.length === 0) return;
+
+      let targetSheet = sheets.find(s => s.sheetNumber === targetNum);
+      const sourceSheet = sourceNum ? sheets.find(s => s.sheetNumber === sourceNum) : undefined;
+
+      // إنشاء شيت الهدف تلقائيا لو غير موجود — بنفس مندوب ومنطقة المصدر
+      if (!targetSheet) {
+        const firstOrder = orders.find(o => orderIds.includes(o.id));
+        const newSheetBase = {
+          sheetNumber: targetNum,
+          courierId: sourceSheet?.courierId || firstOrder?.courierId || '',
+          courierName: sourceSheet?.courierName || firstOrder?.courierName || 'مندوب عام',
+          date: getTodayDateStr(),
+          zone: sourceSheet?.zone || firstOrder?.zone || '',
+          orderIds: [] as string[],
+        };
+        if (DATA_MODE === 'server') {
+          try {
+            const created = await serverCreateSheet(newSheetBase);
+            targetSheet = { ...newSheetBase, id: created.id };
+            setSheets(prev => [targetSheet as SheetItem, ...prev]);
+          } catch (err) {
+            logger.error('Failed to create target sheet:', err);
+            playBeep('error');
+            throw err;
+          }
+        } else {
+          targetSheet = { ...newSheetBase, id: 'sh-' + Date.now() };
+          const createdSheet = targetSheet;
+          setSheets(prev => [createdSheet, ...prev]);
+          saveSheets([createdSheet, ...sheets]);
+        }
+      }
+
+      const finalTarget = targetSheet;
+      if (!finalTarget) return;
+
+      const applyMove = (o: OrderItem) => ({
+        ...o,
+        sheetNumber: targetNum,
+        courierId: finalTarget.courierId,
+        courierName: finalTarget.courierName,
+        status: 'OD' as const,
+        timeline: [
+          ...(o.timeline || []),
+          {
+            title: `نقل من شيت ${o.sheetNumber || ''} إلى شيت ${targetNum}`,
+            time: formatArabicDateTime(),
+            user: currentUser,
+            notes: `تم نقل الشحنة إلى شيت ${targetNum} — المندوب: ${finalTarget.courierName}`,
+          },
+        ],
+      });
 
       if (DATA_MODE === 'server') {
         try {
-          const source = sourceSheetNumber || orders.find(o => orderIds.includes(o.id))?.sheetNumber || '';
-          const result = await serverTransferOrders(source, targetSheetNumber, orderIds);
+          const result = await serverTransferOrders(sourceNum, targetNum, orderIds);
           const transferredCount = result.transferred || orderIds.length;
           const transferredIds = orderIds.slice(0, transferredCount);
-          setOrders(prevOrders =>
-            prevOrders.map(o => {
-              if (!transferredIds.includes(o.id)) return o;
-              return {
-                ...o,
-                sheetNumber: targetSheetNumber,
-                courierId: targetSheet.courierId,
-                courierName: targetSheet.courierName,
-                status: 'OD' as const,
-                timeline: [
-                  ...(o.timeline || []),
-                  {
-                    title: `نقل من شيت ${o.sheetNumber || ''} إلى شيت ${targetSheetNumber}`,
-                    time: formatArabicDateTime(),
-                    user: currentUser,
-                    notes: `تم نقل الشحنة إلى شيت ${targetSheetNumber} — المندوب: ${targetSheet.courierName}`,
-                  },
-                ],
-              };
-            })
-          );
+          setOrders(prevOrders => {
+            const next = prevOrders.map(o => (transferredIds.includes(o.id) ? applyMove(o) : o));
+            saveOrders(next);
+            return next;
+          });
         } catch (err) {
           logger.error('Failed to transfer orders on server:', err);
           playBeep('error');
-          return;
+          throw err;
         }
       } else {
-        setOrders(prevOrders =>
-          prevOrders.map(o => {
-            if (!orderIds.includes(o.id)) return o;
-            return {
-              ...o,
-              sheetNumber: targetSheetNumber,
-              courierId: targetSheet.courierId,
-              courierName: targetSheet.courierName,
-              status: 'OD' as const,
-              timeline: [
-                ...(o.timeline || []),
-                {
-                  title: `نقل من شيت ${o.sheetNumber || ''} إلى شيت ${targetSheetNumber}`,
-                  time: formatArabicDateTime(),
-                  user: currentUser,
-                  notes: `تم نقل الشحنة إلى شيت ${targetSheetNumber} — المندوب: ${targetSheet.courierName}`,
-                },
-              ],
-            };
-          })
-        );
+        setOrders(prevOrders => {
+          const next = prevOrders.map(o => (orderIds.includes(o.id) ? applyMove(o) : o));
+          saveOrders(next);
+          return next;
+        });
       }
+
+      // مزامنة قوائم الأوردرات داخل الشيتات محليا
+      // مسح الشيت المصدر تلقائيا لو لم يتبق فيه أي أوردر
+      setSheets(prevSheets => {
+        const movedIds = new Set(orderIds);
+        const next = prevSheets
+          .map(s => {
+            if (s.sheetNumber === targetNum) {
+              const merged = [...(s.orderIds || [])];
+              orderIds.forEach(id => {
+                if (!merged.includes(id)) merged.push(id);
+              });
+              return { ...s, orderIds: merged };
+            }
+            if (sourceNum && s.sheetNumber === sourceNum) {
+              return { ...s, orderIds: (s.orderIds || []).filter(id => !movedIds.has(id)) };
+            }
+            return s;
+          })
+          .filter(s => {
+            if (sourceNum && s.sheetNumber === sourceNum) {
+              const remaining = (s.orderIds || []).length;
+              const stillThere = orders.some(o => o.sheetNumber === sourceNum && !movedIds.has(o.id));
+              return remaining > 0 || stillThere;
+            }
+            return true;
+          });
+        saveSheets(next);
+        return next;
+      });
+
+      if (DATA_MODE === 'server' && sourceNum) {
+        try {
+          const srcOnServer = await serverGetSheetByNumber(sourceNum);
+          if (srcOnServer && (srcOnServer.orderIds || []).length === 0) {
+            const src = sheets.find(s => s.sheetNumber === sourceNum);
+            if (src) {
+              await serverDeleteSheet(src.id);
+              setSheets(prev => {
+                const next = prev.filter(s => s.sheetNumber !== sourceNum);
+                saveSheets(next);
+                return next;
+              });
+            }
+          }
+        } catch (err) {
+          logger.warn('Failed to auto-delete emptied source sheet:', err);
+        }
+      }
+
+      playBeep('success');
     },
     [sheets, currentUser, orders]
   );

@@ -60,7 +60,6 @@ const AppContent: React.FC = () => {
     isDataLoading,
     orderDetailsId,
     sheetDetailsNumber,
-    openSheetDetails,
     handleSelectTab,
     openDetails,
     closeDetails,
@@ -239,8 +238,11 @@ const AppContent: React.FC = () => {
                         couriers={couriers}
                         orders={orders}
                         zones={zones}
+                        currentUser={currentUser}
                         onSaveSheet={handleSaveSheet}
-                        onViewSheetDetails={openSheetDetails}
+                        onBatchUpdateOrders={handleBatchUpdateOrders}
+                        onTransferOrders={handleTransferOrders}
+                        onViewOrder={openDetails}
                       />
                     </ErrorBoundary>
                   )}
