@@ -1,11 +1,37 @@
-// خدمة تصدير واستيراد الإكسيل المتقدمة - تستخدم مكتبة SheetJS الحقيقية
-import * as XLSX from 'xlsx';
+// خدمة تصدير واستيراد الإكسيل — تستخدم مكتبة exceljs الآمنة
+import ExcelJS from 'exceljs';
 import type { OrderItem } from '../types';
 import { getTodayDateStr } from '../utils/dateUtils';
 import { playBeep } from './soundService';
 import { logger } from '../utils/logger';
 
-export const exportOrdersToExcel = (orders: OrderItem[], filenamePrefix: string = 'شيت_أوردرات'): boolean => {
+type RowData = Record<string, string | number>;
+
+async function writeRowsToFile(rows: RowData[], sheetName: string, filename: string): Promise<boolean> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(sheetName);
+  const headers = Object.keys(rows[0]);
+  ws.columns = headers.map(h => ({ header: h, key: h }));
+  rows.forEach(r => ws.addRow(r));
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+export const exportOrdersToExcel = async (
+  orders: OrderItem[],
+  filenamePrefix: string = 'شيت_أوردرات'
+): Promise<boolean> => {
   try {
     if (!orders || orders.length === 0) {
       alert('لا توجد أوردرات لتصديرها وفقاً للفلاتر الحالية');
@@ -32,10 +58,7 @@ export const exportOrdersToExcel = (orders: OrderItem[], filenamePrefix: string 
       'تاريخ الإرجاع': o.returnedDate || '',
     }));
 
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'الأوردرات');
-    XLSX.writeFile(wb, `${filenamePrefix}_${getTodayDateStr()}.xlsx`);
+    await writeRowsToFile(dataToExport, 'الأوردرات', `${filenamePrefix}_${getTodayDateStr()}.xlsx`);
     playBeep('success');
     return true;
   } catch (err) {
@@ -46,7 +69,7 @@ export const exportOrdersToExcel = (orders: OrderItem[], filenamePrefix: string 
 };
 
 // شيت المرتجعات اللي لازم يتسلم للشركات الراسلة
-export const exportReturnsToExcel = (orders: OrderItem[], title: string): boolean => {
+export const exportReturnsToExcel = async (orders: OrderItem[], title: string): Promise<boolean> => {
   try {
     if (!orders || orders.length === 0) {
       alert('لا توجد مرتجعات للتصدير وفقاً للفلاتر الحالية');
@@ -83,10 +106,7 @@ export const exportReturnsToExcel = (orders: OrderItem[], title: string): boolea
       'تاريخ الشحن': o.shippingDate || '',
     }));
 
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'المرتجعات');
-    XLSX.writeFile(wb, `${title}_${getTodayDateStr()}.xlsx`);
+    await writeRowsToFile(dataToExport, 'المرتجعات', `${title}_${getTodayDateStr()}.xlsx`);
     playBeep('success');
     return true;
   } catch (err) {
@@ -97,12 +117,12 @@ export const exportReturnsToExcel = (orders: OrderItem[], title: string): boolea
 };
 
 // شيت تقفيل حسابات الشركة (الأوردرات اللي حسابها اتقفل — متسلمة كلي/جزئي/شحن)
-export const exportSettlementToExcel = (
+export const exportSettlementToExcel = async (
   orders: OrderItem[],
   couriersFees: Map<string, number>,
   title: string,
   companyFees?: Map<string, number>
-): boolean => {
+): Promise<boolean> => {
   try {
     if (!orders || orders.length === 0) {
       alert('لا توجد حسابات متقفلة للتصدير وفقاً للفلاتر الحالية');
@@ -133,10 +153,7 @@ export const exportSettlementToExcel = (
       };
     });
 
-    const ws = XLSX.utils.json_to_sheet(dataToExport);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'تقفيل الحسابات');
-    XLSX.writeFile(wb, `${title}_${getTodayDateStr()}.xlsx`);
+    await writeRowsToFile(dataToExport, 'تقفيل الحسابات', `${title}_${getTodayDateStr()}.xlsx`);
     playBeep('success');
     return true;
   } catch (err) {

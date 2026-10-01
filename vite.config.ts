@@ -9,7 +9,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ['react', 'react-dom', 'clsx', 'tailwind-merge', 'lucide-react'],
-          xlsx: ['xlsx']
+          exceljs: ['exceljs']
         }
       }
     }

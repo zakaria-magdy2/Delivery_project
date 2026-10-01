@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import type { CompanyItem, OrderItem, ColumnMapping } from '../../types';
 import { DEFAULT_COLUMN_MAPPING } from '../../types';
 import { sanitizeWaybill, sanitizeInput, sanitizeNumber } from '../../security/sanitizer';
@@ -96,15 +96,51 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
     setFileName(file.name);
     setFeedback(null);
     const reader = new FileReader();
-    reader.onload = evt => {
+    reader.onload = async evt => {
       try {
         const buffer = evt.target?.result as ArrayBuffer;
-        const data = new Uint8Array(buffer);
-        const wb = XLSX.read(data, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const rawParsedRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws, {
-          defval: '',
-          raw: false,
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(buffer);
+        const ws = wb.worksheets[0];
+        if (!ws) {
+          setFeedback({ type: 'error', text: 'الملف المرفوع لا يحتوي على أي شيت' });
+          return;
+        }
+        const cellToValue = (value: ExcelJS.CellValue): unknown => {
+          if (value === null || value === undefined) return '';
+          if (value instanceof Date) {
+            const y = value.getFullYear();
+            const m = String(value.getMonth() + 1).padStart(2, '0');
+            const d = String(value.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+          }
+          if (typeof value === 'object') {
+            const obj = value as {
+              text?: unknown;
+              result?: unknown;
+              richText?: Array<{ text?: unknown }>;
+            };
+            if (typeof obj.text === 'string') return obj.text;
+            if (Array.isArray(obj.richText)) return obj.richText.map(p => String(p.text ?? '')).join('');
+            if (obj.result !== undefined && obj.result !== null)
+              return cellToValue(obj.result as ExcelJS.CellValue);
+            return '';
+          }
+          return value;
+        };
+        const parsedHeaders: string[] = [];
+        ws.getRow(1).eachCell((cell, col) => {
+          parsedHeaders[col - 1] = String(cellToValue(cell.value) ?? '').trim();
+        });
+        const rawParsedRows: Record<string, unknown>[] = [];
+        ws.eachRow((row, rowNumber) => {
+          if (rowNumber === 1) return;
+          const rec: Record<string, unknown> = {};
+          row.eachCell((cell, col) => {
+            const h = parsedHeaders[col - 1];
+            if (h) rec[h] = cellToValue(cell.value);
+          });
+          rawParsedRows.push(rec);
         });
         if (!rawParsedRows || rawParsedRows.length === 0) {
           setFeedback({ type: 'error', text: 'الملف المرفوع فارغ ولا يحتوي على صفوف بيانات' });
