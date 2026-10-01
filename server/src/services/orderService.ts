@@ -260,8 +260,41 @@ export class OrderService {
     return results;
   }
 
-  async update(id: string, data: Prisma.OrderUpdateInput) {
-    return prisma.order.update({
+  // وصف التغيير لحدث الرحلة — يقارن القديم بالجديد
+  private describeOrderChange(
+    existing: { status: string; subStatus: string | null; collectedAmount: number | null } | null,
+    data: Prisma.OrderUpdateInput
+  ): { title: string; notes?: string } | null {
+    const parts: string[] = [];
+    const getScalar = (v: unknown): string | undefined => {
+      if (v === undefined || v === null) return undefined;
+      if (typeof v === 'object') {
+        const obj = v as Record<string, unknown>;
+        if ('set' in obj) return obj.set === undefined || obj.set === null ? undefined : String(obj.set);
+        return undefined;
+      }
+      return String(v);
+    };
+
+    const newStatus = getScalar(data.status);
+    if (newStatus && (!existing || newStatus !== existing.status)) {
+      const newSub = getScalar(data.subStatus);
+      parts.push(`تحديث الحالة إلى ${newStatus}${newSub ? `/${newSub}` : ''}`);
+    }
+    const newCollected = (data as Record<string, unknown>).collectedAmount;
+    if (typeof newCollected === 'number' && (!existing || newCollected !== existing.collectedAmount)) {
+      parts.push(`المحصل ${newCollected} ج.م`);
+    }
+    const newCourier = getScalar((data as Record<string, unknown>).courierName);
+    if (newCourier) parts.push(`المندوب: ${newCourier}`);
+
+    if (parts.length === 0) return null;
+    return { title: parts.join(' — ') };
+  }
+
+  async update(id: string, data: Prisma.OrderUpdateInput, actorName?: string) {
+    const existing = await prisma.order.findUnique({ where: { id } });
+    const order = await prisma.order.update({
       where: { id },
       data,
       include: {
@@ -270,13 +303,48 @@ export class OrderService {
         timeline: { orderBy: { time: 'desc' } },
       },
     });
+    const change = this.describeOrderChange(existing, data);
+    if (change) {
+      const event = await prisma.timelineEvent.create({
+        data: {
+          orderId: id,
+          title: change.title,
+          time: new Date(),
+          userName: actorName || undefined,
+        },
+      });
+      (order as unknown as { timeline: unknown[] }).timeline = [
+        { ...event, userName: event.userName || undefined },
+        ...order.timeline,
+      ];
+    }
+    return order;
   }
 
-  async bulkUpdate(orderIds: string[], data: Prisma.OrderUpdateInput) {
+  async bulkUpdate(orderIds: string[], data: Prisma.OrderUpdateInput, actorName?: string) {
     const result = await prisma.order.updateMany({
       where: { id: { in: orderIds } },
       data,
     });
+    if (result.count > 0) {
+      const change = this.describeOrderChange(null, data);
+      if (change) {
+        const matched = await prisma.order.findMany({
+          where: { id: { in: orderIds } },
+          select: { id: true },
+        });
+        if (matched.length > 0) {
+          await prisma.timelineEvent.createMany({
+            data: matched.map(o => ({
+              orderId: o.id,
+              title: change.title,
+              time: new Date(),
+              userName: actorName || undefined,
+            })),
+          });
+        }
+      }
+    }
     return result;
   }
 

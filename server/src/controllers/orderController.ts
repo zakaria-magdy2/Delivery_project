@@ -124,7 +124,7 @@ export class OrderController {
     if (data.postponedUntil) updateData.postponedUntil = new Date(data.postponedUntil);
     if (data.deliveredAt) updateData.deliveredAt = new Date(data.deliveredAt);
     
-    const order = await orderService.update(id, updateData);
+    const order = await orderService.update(id, updateData, req.user?.name);
     res.json({ success: true, data: order, message: 'تم تحديث الأوردر بنجاح' });
   });
   
@@ -143,7 +143,7 @@ export class OrderController {
     if (selectedCourierId) updateData.courierId = selectedCourierId;
     if (selectedSheetNumber) updateData.sheetNumber = selectedSheetNumber;
 
-    const result = await orderService.bulkUpdate(orderIds, updateData);
+    const result = await orderService.bulkUpdate(orderIds, updateData, req.user?.name);
     auditFromReq(req, 'BULK_UPDATE', 'order', undefined, { count: result.count, mainAction, orderIds: orderIds.slice(0, 5) });
     res.json({ success: true, ...result, message: `تم تحديث ${result.count} أوردر` });
   });
