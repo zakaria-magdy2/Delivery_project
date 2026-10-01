@@ -2,7 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
 import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
-import { formatArabicDateTime } from '../../utils/dateUtils';
+import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 import { sanitizeInput } from '../../security/sanitizer';
 
@@ -327,7 +327,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
             </div>
             <div className="text-zinc-500 mt-0.5">
               المندوب: <strong className="text-blue-900">{courierName}</strong> | المنطقة: {zone || '-'} |
-              التاريخ: <span className="font-mono">{date}</span>
+              التاريخ: <span className="font-mono">{toDateOnly(date)}</span>
             </div>
           </div>
         </div>

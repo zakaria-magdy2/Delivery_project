@@ -23,7 +23,8 @@ export const UnupdatedSheetsPage: React.FC<UnupdatedSheetsPageProps> = ({
 }) => {
   const [selectedSheetNumber, setSelectedSheetNumber] = useState<string | null>(null);
   const [filterCourierId, setFilterCourierId] = useState<string>('ALL');
-  const [filterDate, setFilterDate] = useState<string>('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
+  const [filterDateTo, setFilterDateTo] = useState<string>('');
 
   const unupdatedSheetsData = useMemo(() => {
     return sheets
@@ -44,10 +45,14 @@ export const UnupdatedSheetsPage: React.FC<UnupdatedSheetsPageProps> = ({
   const filteredSheets = useMemo(() => {
     return unupdatedSheetsData.filter(item => {
       if (filterCourierId !== 'ALL' && item.sheet.courierId !== filterCourierId) return false;
-      if (filterDate && toDateOnly(item.sheet.date) !== filterDate) return false;
+      const d = toDateOnly(item.sheet.date);
+      if (d) {
+        if (filterDateFrom && d < filterDateFrom) return false;
+        if (filterDateTo && d > filterDateTo) return false;
+      }
       return true;
     });
-  }, [unupdatedSheetsData, filterCourierId, filterDate]);
+  }, [unupdatedSheetsData, filterCourierId, filterDateFrom, filterDateTo]);
 
   const activeSheet = selectedSheetNumber
     ? sheets.find(s => String(s.sheetNumber).trim() === String(selectedSheetNumber).trim())
@@ -113,19 +118,29 @@ export const UnupdatedSheetsPage: React.FC<UnupdatedSheetsPageProps> = ({
               </select>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-zinc-600">فلتر بتاريخ الشيت:</span>
+              <span className="text-zinc-600">من تاريخ:</span>
               <input
                 type="date"
-                value={filterDate}
-                onChange={e => setFilterDate(e.target.value)}
+                value={filterDateFrom}
+                onChange={e => setFilterDateFrom(e.target.value)}
                 className="border border-zinc-300 rounded-md px-3 py-2 bg-[#fbfbfa] font-mono text-zinc-800"
               />
             </div>
-            {(filterCourierId !== 'ALL' || filterDate) && (
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-600">إلى تاريخ:</span>
+              <input
+                type="date"
+                value={filterDateTo}
+                onChange={e => setFilterDateTo(e.target.value)}
+                className="border border-zinc-300 rounded-md px-3 py-2 bg-[#fbfbfa] font-mono text-zinc-800"
+              />
+            </div>
+            {(filterCourierId !== 'ALL' || filterDateFrom || filterDateTo) && (
               <button
                 onClick={() => {
                   setFilterCourierId('ALL');
-                  setFilterDate('');
+                  setFilterDateFrom('');
+                  setFilterDateTo('');
                 }}
                 className="text-rose-600 underline font-bold"
               >

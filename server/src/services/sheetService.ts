@@ -74,7 +74,32 @@ export class SheetService {
     });
   }
 
-  async create(data: Prisma.SheetCreateInput, orderIds?: string[]) {
+  // تسجيل حدث التوزيع في رحلة الأوردرات حتى يظهر أنها محدثة على كل الأجهزة
+  private async logDistribution(
+    tx: Omit<Prisma.TransactionClient, '$connect'>,
+    orderIds: string[],
+    title: string,
+    notes: string,
+    userName?: string
+  ) {
+    if (orderIds.length === 0) return;
+    const matched = await tx.order.findMany({
+      where: { OR: [{ id: { in: orderIds } }, { waybill: { in: orderIds } }] },
+      select: { id: true },
+    });
+    if (matched.length === 0) return;
+    await tx.timelineEvent.createMany({
+      data: matched.map(o => ({
+        orderId: o.id,
+        title,
+        time: new Date(),
+        userName: userName || undefined,
+        notes,
+      })),
+    });
+  }
+
+  async create(data: Prisma.SheetCreateInput, orderIds?: string[], userName?: string) {
     return prisma.$transaction(async (tx) => {
       const sheet = await tx.sheet.create({ data });
       const idsToUpdate: string[] = orderIds && orderIds.length > 0
@@ -95,12 +120,19 @@ export class SheetService {
             status: 'OD',
           },
         });
+        await this.logDistribution(
+          tx,
+          idsToUpdate,
+          `ضرب على المندوب (${sheet.courierName})`,
+          `شيت رقم ${sheet.sheetNumber}`,
+          userName
+        );
       }
       return sheet;
     });
   }
 
-  async upsert(data: Prisma.SheetCreateInput & { id?: string }, orderIds?: string[]) {
+  async upsert(data: Prisma.SheetCreateInput & { id?: string }, orderIds?: string[], userName?: string) {
     const { id, ...rest } = data;
     return prisma.$transaction(async (tx) => {
       const sheet = id
@@ -129,6 +161,13 @@ export class SheetService {
             status: 'OD',
           },
         });
+        await this.logDistribution(
+          tx,
+          idsToUpdate,
+          `ضرب على المندوب (${sheet.courierName})`,
+          `شيت رقم ${sheet.sheetNumber}`,
+          userName
+        );
       }
       return sheet;
     });
@@ -193,7 +232,12 @@ export class SheetService {
     return sheet?.orders || [];
   }
 
-  async transferOrders(sourceSheetNumber: string, targetSheetNumber: string, orderIds: string[]) {
+  async transferOrders(
+    sourceSheetNumber: string,
+    targetSheetNumber: string,
+    orderIds: string[],
+    userName?: string
+  ) {
     return prisma.$transaction(async (tx) => {
       const [targetSheet, sourceSheet] = await Promise.all([
         tx.sheet.findUnique({ where: { sheetNumber: targetSheetNumber } }),
@@ -244,6 +288,14 @@ export class SheetService {
         where: { sheetNumber: targetSheetNumber },
         data: { orderIdsJson: JSON.stringify([...targetIds, ...validOrderIds]) },
       });
+
+      await this.logDistribution(
+        tx,
+        validOrderIds,
+        `نقل من شيت ${sourceSheetNumber} إلى شيت ${targetSheetNumber}`,
+        `المندوب: ${targetSheet.courierName}`,
+        userName
+      );
 
       return { success: true, transferred: validOrderIds.length };
     });

@@ -79,7 +79,7 @@ export class SheetController {
       date: new Date(data.date),
       courier: { connect: { id: courierId } },
       orderIdsJson: JSON.stringify(data.orderIds || []),
-    }, data.orderIds);
+    }, data.orderIds, req.user?.name);
     res.status(201).json({ success: true, data: sheet, message: 'تم إنشاء الشيت بنجاح' });
   });
 
@@ -120,7 +120,7 @@ export class SheetController {
       date: new Date(data.date),
       courier: { connect: { id: courierId } },
       orderIdsJson: JSON.stringify(data.orderIds || []),
-    }, data.orderIds);
+    }, data.orderIds, req.user?.name);
     res.json({ success: true, data: sheet, message: 'تم حفظ الشيت بنجاح' });
   });
 
@@ -161,7 +161,8 @@ export class SheetController {
     const result = await sheetService.transferOrders(
       data.sourceSheetNumber,
       data.targetSheetNumber,
-      data.orderIds
+      data.orderIds,
+      req.user?.name
     );
     res.json({ ...result, message: `تم نقل ${result.transferred} أوردر بنجاح` });
   });
