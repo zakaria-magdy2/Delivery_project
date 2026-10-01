@@ -160,6 +160,26 @@ describe('Auth Endpoints', () => {
     expect(res.body.success).toBe(false);
   });
 
+  it('POST /api/auth/refresh - reused refresh token is rejected', async () => {
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ name: 'testadmin', password: 'admin123' });
+    const firstRefreshToken = loginRes.body.tokens.refreshToken;
+
+    // First use rotates the token
+    const rotatedRes = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: firstRefreshToken });
+    expect(rotatedRes.status).toBe(200);
+
+    // Reusing the old refresh token must fail (rotation enforced)
+    const reuseRes = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: firstRefreshToken });
+    expect(reuseRes.status).toBe(401);
+    expect(reuseRes.body.success).toBe(false);
+  });
+
   it('GET /api/auth/me - authenticated user', async () => {
     const res = await request(app)
       .get('/api/auth/me')

@@ -1,6 +1,7 @@
 import { prisma } from '../config/database';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { config } from '../config';
 import { Prisma } from '@prisma/client';
 import { logger } from '../config/logger';
@@ -35,13 +36,31 @@ export class AuthService {
       algorithm: 'HS256',
     });
 
+    // Each refresh token carries a unique id so reuse can be detected (rotation)
     const refreshToken = jwt.sign(
-      { ...payload, type: 'refresh', tokenVersion: payload.tokenVersion ?? 0 } as object,
+      {
+        ...payload,
+        type: 'refresh',
+        tokenVersion: payload.tokenVersion ?? 0,
+        jti: crypto.randomUUID(),
+      } as object,
       config.jwtRefreshSecret,
       { expiresIn: 60 * 60 * 24 * 30, algorithm: 'HS256' }
     );
 
     return { accessToken, refreshToken };
+  }
+
+  private refreshJtiKey(userId: string): string {
+    return `refresh_jti:${userId}`;
+  }
+
+  private async pinRefreshJti(userId: string, jti: string): Promise<void> {
+    await prisma.setting.upsert({
+      where: { key: this.refreshJtiKey(userId) },
+      update: { value: jti },
+      create: { key: this.refreshJtiKey(userId), value: jti },
+    });
   }
 
   verifyAccessToken(token: string): JWTPayload | null {
@@ -52,9 +71,13 @@ export class AuthService {
     }
   }
 
-  verifyRefreshToken(token: string): (JWTPayload & { tokenVersion?: number }) | null {
+  verifyRefreshToken(token: string): (JWTPayload & { tokenVersion?: number; jti?: string }) | null {
     try {
-      const decoded = jwt.verify(token, config.jwtRefreshSecret, { algorithms: ['HS256'] }) as JWTPayload & { type?: string; tokenVersion?: number };
+      const decoded = jwt.verify(token, config.jwtRefreshSecret, { algorithms: ['HS256'] }) as JWTPayload & {
+        type?: string;
+        tokenVersion?: number;
+        jti?: string;
+      };
       if (decoded.type !== 'refresh') return null;
       return decoded;
     } catch {
@@ -113,6 +136,12 @@ export class AuthService {
       tokenVersion: user.tokenVersion,
     });
 
+    // Pin the new refresh token id — older refresh tokens die on next legitimate login
+    const loginJti = this.verifyRefreshToken(tokens.refreshToken)?.jti;
+    if (loginJti) {
+      await this.pinRefreshJti(user.id, loginJti);
+    }
+
     return { user: userWithoutPassword, tokens };
   }
 
@@ -132,6 +161,18 @@ export class AuthService {
       throw new Error('توكن غير صالح');
     }
 
+    // Rotation: a refresh token works once — reuse means theft, so kill the whole family
+    if (decoded.jti) {
+      const pinned = await prisma.setting.findUnique({ where: { key: this.refreshJtiKey(user.id) } });
+      if (pinned && pinned.value !== decoded.jti) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { tokenVersion: { increment: 1 } },
+        });
+        throw new Error('توكن غير صالح');
+      }
+    }
+
     const tokens = this.generateTokens({
       id: user.id,
       name: user.name,
@@ -139,6 +180,11 @@ export class AuthService {
       role: user.role,
       tokenVersion: user.tokenVersion,
     });
+
+    const newJti = this.verifyRefreshToken(tokens.refreshToken)?.jti;
+    if (newJti) {
+      await this.pinRefreshJti(user.id, newJti);
+    }
 
     return tokens;
   }
@@ -183,9 +229,9 @@ export class AuthService {
 export const authService = new AuthService();
 
 export const DEFAULT_PERMANENT_USERS = [
-  { name: 'admin', password: 'admin123', role: 'admin' as const },
-  { name: 'manager', password: 'manager123', role: 'manager' as const },
-  { name: 'user', password: 'user123', role: 'user' as const },
+  { name: 'admin', password: 'admin123', role: 'admin' as const, passwordEnv: 'ADMIN_PASSWORD' },
+  { name: 'manager', password: 'manager123', role: 'manager' as const, passwordEnv: 'MANAGER_PASSWORD' },
+  { name: 'user', password: 'user123', role: 'user' as const, passwordEnv: 'USER_PASSWORD' },
 ] as const;
 
 export async function ensureDefaultUsers(): Promise<void> {
@@ -193,7 +239,14 @@ export async function ensureDefaultUsers(): Promise<void> {
     for (const u of DEFAULT_PERMANENT_USERS) {
       const existing = await prisma.user.findUnique({ where: { name: u.name } });
       if (!existing) {
-        const passwordHash = await bcrypt.hash(u.password, 12);
+        // ADMIN_PASSWORD / MANAGER_PASSWORD / USER_PASSWORD override the weak defaults on first seeding
+        const initialPassword = process.env[u.passwordEnv] || u.password;
+        if (!process.env[u.passwordEnv]) {
+          logger.warn(
+            `[AUTH] Seeding default ${u.role} account with a public default password — set ${u.passwordEnv} in production`
+          );
+        }
+        const passwordHash = await bcrypt.hash(initialPassword, 12);
         await prisma.user.create({
           data: {
             name: u.name,
