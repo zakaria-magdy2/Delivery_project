@@ -246,7 +246,16 @@ export class OrderService {
           results.createdOrders.push(updated);
         } else {
           const created = await prisma.order.create({
-            data: orderData,
+            data: {
+              ...orderData,
+              timeline: {
+                create: {
+                  title: 'استلام الشحنة بالفرع',
+                  time: new Date(),
+                  notes: 'تم استلام الشحنة وإضافتها للنظام',
+                },
+              },
+            },
           });
           results.created++;
           results.createdOrders.push(created);

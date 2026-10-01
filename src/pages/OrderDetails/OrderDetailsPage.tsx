@@ -67,6 +67,9 @@ export const OrderDetailsPage: React.FC<OrderDetailsPageProps> = ({ orderId, ord
           <div>
             <strong>العنوان:</strong> {order.address} ({order.zone})
           </div>
+          <div>
+            <strong>خط السير:</strong> <span className="font-bold text-blue-800">{order.zone || '-'}</span>
+          </div>
         </div>
 
         <div className="bg-[#f8f8f6] p-5 rounded-lg border border-zinc-200 shadow-sm space-y-2">
