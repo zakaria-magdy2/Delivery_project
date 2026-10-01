@@ -383,8 +383,8 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
               {orders.map(o => {
                 const isChecked = selectedOrderIds.includes(o.id);
                 const isSelectable = selectableFilterFn(o);
-                // أي أوردر خرج من حالته الأولى أو له سجل تحديثات يعتبر محدثا
-                const isUpdated = o.status !== 'BL' || (o.timeline?.length || 0) > 1;
+                // الأخضر فقط للأوردرات التي تغيرت حالتها بعد التوزيع — التوزيع وحده ليس تحديثا
+                const isUpdated = o.status !== 'BL' && o.status !== 'OD';
 
                 // الأوردرات المحدثة سابقا: صف أخضر كامل دائما بدون نظام الشطرنج
                 let rowClass = isSelectable ? 'hover:bg-[#fbfbfa]' : 'bg-[#fbfbfa]/50 opacity-60';
