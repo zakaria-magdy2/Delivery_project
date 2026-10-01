@@ -157,7 +157,8 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                 </tr>
               ) : (
                 sheetOrders.map((o, idx) => {
-                  const isUpdated = o.status !== 'OD';
+                  // أي أوردر له سجل تحديثات يعتبر محدثا مهما كانت حالته
+                  const isUpdated = (o.timeline?.length || 0) > 1;
                   const subDetail =
                     o.status === 'OK' && o.subStatus === 'PARTIAL'
                       ? 'تسليم جزئي'
