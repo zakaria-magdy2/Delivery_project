@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { sheetService } from '../services/sheetService';
-import { schemas } from '../middleware/validation';
+import { schemas, firstParam } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
@@ -62,7 +62,7 @@ export class SheetController {
   });
 
   getSheetByNumber = asyncHandler(async (req: Request, res: Response) => {
-    const { sheetNumber } = req.params;
+    const sheetNumber = firstParam(req.params.sheetNumber);
     const sheet = await sheetService.findBySheetNumber(sheetNumber);
     if (!sheet) {
       return res.status(404).json({ success: false, error: 'الشيت غير موجود' });

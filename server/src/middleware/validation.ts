@@ -7,6 +7,13 @@ const flexibleDate = z.string().refine(val => !isNaN(Date.parse(val)), {
   message: 'Invalid datetime',
 });
 
+// Express 5 types route params as string | string[] — routes here use single segments,
+// so the first value is the real one
+export function firstParam(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
 export const schemas = {
   // Pagination
   pagination: z.object({

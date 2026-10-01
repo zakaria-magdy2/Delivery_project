@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { orderService } from '../services/orderService';
-import { schemas } from '../middleware/validation';
+import { schemas, firstParam } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 import { ValidationError, ConflictError } from '../utils/errors';
 import { auditFromReq } from '../services/auditService';
@@ -29,7 +29,7 @@ export class OrderController {
   
   // Get order by waybill
   getOrderByWaybill = asyncHandler(async (req: Request, res: Response) => {
-    const { waybill } = req.params;
+    const waybill = firstParam(req.params.waybill);
     const order = await orderService.findByWaybill(waybill);
     
     if (!order) {
