@@ -157,8 +157,6 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                 </tr>
               ) : (
                 sheetOrders.map((o, idx) => {
-                  // أي أوردر له سجل تحديثات يعتبر محدثا مهما كانت حالته
-                  const isUpdated = (o.timeline?.length || 0) > 1;
                   const subDetail =
                     o.status === 'OK' && o.subStatus === 'PARTIAL'
                       ? 'تسليم جزئي'
@@ -174,12 +172,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                                 ? 'رفض استلام'
                                 : '-';
                   return (
-                    <tr
-                      key={o.id}
-                      className={`transition-colors ${
-                        isUpdated ? 'bg-emerald-200 text-emerald-950 font-bold' : 'hover:bg-[#fbfbfa]'
-                      }`}
-                    >
+                    <tr key={o.id} className="hover:bg-[#fbfbfa] transition-colors">
                       <td className="p-3 text-zinc-400 font-mono">{idx + 1}</td>
                       <td className="p-3">
                         <button

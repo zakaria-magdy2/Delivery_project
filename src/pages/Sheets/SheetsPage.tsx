@@ -340,6 +340,7 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
                 date={openedSheet.date}
                 orders={openedSheetOrders}
                 currentUser={currentUser}
+                highlightUpdatedOrders={false}
                 selectAllLabel="تحديد كل الشحنات"
                 showPostponed={true}
                 accent="blue"

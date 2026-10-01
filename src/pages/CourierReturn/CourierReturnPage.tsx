@@ -94,6 +94,7 @@ export const CourierReturnPage: React.FC<CourierReturnPageProps> = ({
           date={activeSheet.date}
           orders={activeSheetOrders}
           currentUser={currentUser}
+          highlightUpdatedOrders={false}
           selectableFilter={selectableFilter}
           selectAllLabel="تحديد كل الشحنات"
           showPostponed={true}

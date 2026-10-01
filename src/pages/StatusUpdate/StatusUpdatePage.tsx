@@ -380,7 +380,6 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                   {rows.map(row => {
                     const order = row.order;
                     const lastActivity = getLastActivityDate(order);
-                    const wasUpdatedBefore = (order.timeline?.length || 0) > 1;
                     let details = '';
                     if (order.subStatus === 'PARTIAL') {
                       details = `تسليم جزئي — ${order.partialDetails || ''}`;
@@ -403,14 +402,7 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                     }
 
                     return (
-                      <tr
-                        key={order.id}
-                        className={`cursor-pointer transition-colors ${
-                          wasUpdatedBefore
-                            ? 'bg-emerald-200 text-emerald-950 font-bold'
-                            : 'hover:bg-[#fbfbfa]'
-                        }`}
-                      >
+                      <tr key={order.id} className="hover:bg-[#fbfbfa] cursor-pointer">
                         <td className="p-3">
                           <button
                             onClick={() => onViewDetails(order.id)}
