@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
 import { AppError } from '../utils/errors';
 import { logger } from '../config/logger';
 
@@ -45,11 +46,15 @@ export const errorHandler = (err: Error, req: Request, res: Response, _next: Nex
     }
   }
 
-  // Zod validation errors
-  if (err.name === 'ZodError') {
-    const zodErr = err as unknown as { errors: Array<{ path: string[]; message: string }> };
+  // Zod validation errors (v3 and v4 shapes: .errors vs .issues)
+  if (err instanceof z.ZodError || err.name === 'ZodError' || err.name === '$ZodError') {
+    const zodErr = err as unknown as {
+      errors?: Array<{ path: Array<string | number>; message: string }>;
+      issues?: Array<{ path: Array<string | number>; message: string }>;
+    };
+    const issues = zodErr.issues ?? zodErr.errors ?? [];
     // In production: generic message only. In development: include field details.
-    const details = isProd ? undefined : zodErr.errors.map((e) => `${e.path.join('.')}: ${e.message}`);
+    const details = isProd ? undefined : issues.map((e) => `${e.path.join('.')}: ${e.message}`);
     const response: Record<string, unknown> = {
       success: false,
       error: 'بيانات غير صالحة',
