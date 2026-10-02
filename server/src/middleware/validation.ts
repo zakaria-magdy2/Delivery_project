@@ -142,6 +142,36 @@ export const schemas = {
     targetSheetNumber: z.string().min(1),
     orderIds: z.array(z.string()).min(1),
   }),
+
+  // Return transactions
+  returnReason: z.enum([
+    'FOLLOW_OVER_3_DAYS',
+    'SHIPPING_ONLY',
+    'PARTIAL',
+    'EXCHANGE',
+    'CR',
+    'CANCEL_SHIPMENT',
+  ]),
+  returnCreate: z.object({
+    orderIds: z.array(z.string().min(1)).min(1).max(200),
+    reason: z.enum([
+      'FOLLOW_OVER_3_DAYS',
+      'SHIPPING_ONLY',
+      'PARTIAL',
+      'EXCHANGE',
+      'CR',
+      'CANCEL_SHIPMENT',
+    ]),
+    notes: z.string().max(500).optional(),
+  }),
+
+  // Company settlement scope (sheet view and company view)
+  settlementScope: z.object({
+    sheetNumber: z.string().min(1).max(50).optional(),
+    sheetNumbers: z.array(z.string().min(1)).max(50).optional(),
+    companyId: z.string().optional(),
+    companyName: z.string().max(100).optional(),
+  }),
   
   // Search filters
   orderFilters: z.object({

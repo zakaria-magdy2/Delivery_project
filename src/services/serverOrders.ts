@@ -260,6 +260,7 @@ function mapOrder(o: ApiRecord): OrderItem {
     returnedAt: asOptionalStr(o.returnedAt),
     returnedBy: asOptionalStr(o.returnedBy),
     companyId: asOptionalStr(o.companyId),
+    settlementId: asOptionalStr(o.settlementId),
     companyCommission: typeof o.companyCommission === 'number' ? o.companyCommission : undefined,
     timeline: timelineRaw.map(t => ({
       title: asStr(t.title),

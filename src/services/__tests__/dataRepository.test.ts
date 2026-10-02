@@ -4,6 +4,8 @@ import {
   canUpdateStatus,
   getOkCourierBlockReason,
   hasUpdateHistory,
+  getFollowStart,
+  isFollowOverdue,
   upsertSheets,
   getNextSheetNumber,
   getCurrentUser,
@@ -11,6 +13,7 @@ import {
   exportSnapshot,
   importSnapshot,
 } from '../dataRepository';
+import { computeCompanyBlocks, filterSettlementOrders } from '../settlementCalc';
 import type { OrderItem, SheetItem } from '../../types';
 
 const makeOrder = (waybill: string, overrides: Partial<OrderItem> = {}): OrderItem => ({
@@ -165,6 +168,111 @@ describe('hasUpdateHistory', () => {
       })
     ).toBe(true);
     expect(hasUpdateHistory({ status: 'BL', timeline: [{ title: 'تأجيل لتاريخ x' }] })).toBe(true);
+  });
+});
+
+describe('Follow overdue rule', () => {
+  const daysAgo = (d: number): string => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+
+  it('يحدد بداية فترة المتابعة من حدث المتابعة نفسه', () => {
+    const start = getFollowStart({
+      timeline: [
+        { title: 'استلام الشحنة بالفرع', time: daysAgo(10) },
+        { title: 'ضرب على المندوب (أحمد)', time: daysAgo(5) },
+        { title: 'تحديث الحالة إلى FOLLOW', time: daysAgo(4) },
+      ],
+    });
+    expect(start).not.toBeNull();
+    expect(start!.getTime()).toBeLessThan(Date.now() - 3 * 24 * 60 * 60 * 1000);
+  });
+
+  it('المتابعة الأقدم من 3 أيام مؤهلة والأحدث ليست مؤهلة', () => {
+    expect(
+      isFollowOverdue({ status: 'FOLLOW', timeline: [{ title: 'متابعة (FOLLOW)', time: daysAgo(4) }] })
+    ).toBe(true);
+    expect(
+      isFollowOverdue({ status: 'FOLLOW', timeline: [{ title: 'متابعة (FOLLOW)', time: daysAgo(1) }] })
+    ).toBe(false);
+    expect(
+      isFollowOverdue({ status: 'OD', timeline: [{ title: 'متابعة (FOLLOW)', time: daysAgo(9) }] })
+    ).toBe(false);
+    expect(isFollowOverdue({ status: 'FOLLOW', timeline: [] })).toBe(false);
+  });
+});
+
+describe('Settlement commission rules (local calc)', () => {
+  const companies = [{ id: 'c1', name: 'Magix', commission: 40, createdAt: 'x' }];
+  const couriers = [{ id: 'k1', name: 'مندوب', phone: '0', zone: 'ز', commission: 30 }];
+
+  const base = (over: Partial<OrderItem> = {}): OrderItem => ({
+    ...makeOrder('EGY-X'),
+    companyId: 'c1',
+    courierId: 'k1',
+    courierName: 'مندوب',
+    status: 'OK',
+    collectedAmount: 1000,
+    ...over,
+  });
+
+  it('المسلم الكلي: عمولة شركة ومندوب كاملة', () => {
+    const [b] = computeCompanyBlocks([base({ id: 'a', waybill: 'A' })], companies, couriers);
+    expect(b.ordersCount).toBe(1);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.courierPayoutsTotal).toBe(30);
+    expect(b.companyDue).toBe(960);
+    expect(b.officeNet).toBe(10);
+  });
+
+  it('الجزئي: المحصل الفعلي فقط وعمولة كاملة', () => {
+    const [b] = computeCompanyBlocks(
+      [base({ id: 'a', waybill: 'A', subStatus: 'PARTIAL', collectedAmount: 500 })],
+      companies,
+      couriers
+    );
+    expect(b.collectedTotal).toBe(500);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.companyDue).toBe(460);
+  });
+
+  it('المرفوض والملغي: صفر عمولة مهما كانت التجاوزات', () => {
+    const [b] = computeCompanyBlocks(
+      [
+        base({ id: 'a', waybill: 'A', status: 'CR', collectedAmount: 0, courierCommission: 99 }),
+        base({
+          id: 'b',
+          waybill: 'B',
+          status: 'CANCELLED',
+          collectedAmount: 0,
+          companyCommission: 99,
+        }),
+      ],
+      companies,
+      couriers
+    );
+    expect(b.companyCommissionTotal).toBe(0);
+    expect(b.courierPayoutsTotal).toBe(0);
+  });
+
+  it('صافي الشركة السالب يبقى كما هو بدون حد أدنى', () => {
+    const [b] = computeCompanyBlocks(
+      [base({ id: 'a', waybill: 'A', collectedAmount: 10 })],
+      companies,
+      couriers
+    );
+    expect(b.companyDue).toBe(-30);
+  });
+
+  it('فلتر الأهلية يستبعد المرفوض والمتقفل مسبقا', () => {
+    const list = filterSettlementOrders(
+      [
+        base({ id: 'a', waybill: 'A' }),
+        base({ id: 'b', waybill: 'B', status: 'CR' }),
+        base({ id: 'c', waybill: 'C', settlementId: 'st-1' }),
+        base({ id: 'd', waybill: 'D', status: 'BL' }),
+      ],
+      {}
+    );
+    expect(list.map(o => o.id)).toEqual(['a']);
   });
 });
 

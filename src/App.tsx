@@ -20,7 +20,7 @@ import { CouriersPage } from './pages/Couriers/CouriersPage';
 import { ZonesPage } from './pages/Zones/ZonesPage';
 import { ReturnsPage } from './pages/Returns/ReturnsPage';
 import { ArchivePage } from './pages/Archive/ArchivePage';
-import { FinancialSettlementPage } from './pages/FinancialSettlement/FinancialSettlementPage';
+import { SheetSettlementPage } from './pages/SheetSettlement/SheetSettlementPage';
 import { ExportPage } from './pages/Export/ExportPage';
 import { OrderDetailsPage } from './pages/OrderDetails/OrderDetailsPage';
 import { SheetDetailPage } from './pages/SheetDetails/SheetDetailPage';
@@ -73,8 +73,13 @@ const AppContent: React.FC = () => {
     handleSelectUser,
     handleBackup,
     handleRestore,
-    handleReturnOrders,
-    handleSettleOrders,
+    fetchReturnEligible,
+    fetchReturnTransactions,
+    handleCreateReturnTransactions,
+    handleCompleteReturn,
+    handleCancelReturn,
+    handlePreviewSettlement,
+    handleCloseCompanySettlement,
     handleAddCompany,
     handleUpdateCompany,
     handleDeleteCompany,
@@ -303,9 +308,11 @@ const AppContent: React.FC = () => {
                   {currentTab === 'returns' && (
                     <ErrorBoundary fallbackTitle="تعذر فتح شاشة إقفال الشيت">
                       <ReturnsPage
-                        orders={orders}
-                        archiveOrders={archiveOrders}
-                        onReturnOrders={handleReturnOrders}
+                        onFetchEligible={fetchReturnEligible}
+                        onFetchTransactions={fetchReturnTransactions}
+                        onCreateReturns={handleCreateReturnTransactions}
+                        onCompleteReturn={handleCompleteReturn}
+                        onCancelReturn={handleCancelReturn}
                         onViewDetails={openDetails}
                       />
                     </ErrorBoundary>
@@ -318,14 +325,11 @@ const AppContent: React.FC = () => {
                   )}
 
                   {currentTab === 'financial_settlement' && (
-                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة الحسابات">
-                      <FinancialSettlementPage
-                        orders={orders}
-                        archiveOrders={archiveOrders}
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة تقفيل الشيتات">
+                      <SheetSettlementPage
                         companies={companies}
-                        couriers={couriers}
-                        onSettleOrders={handleSettleOrders}
-                        onViewDetails={openDetails}
+                        onPreviewSettlement={handlePreviewSettlement}
+                        onCloseCompanySettlement={handleCloseCompanySettlement}
                       />
                     </ErrorBoundary>
                   )}

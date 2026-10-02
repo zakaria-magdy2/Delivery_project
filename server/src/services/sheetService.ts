@@ -1,5 +1,6 @@
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
+import { ValidationError } from '../utils/errors';
 
 export interface SheetFilters {
   courierId?: string;
@@ -245,11 +246,11 @@ export class SheetService {
       ]);
 
       if (!sourceSheet) {
-        throw new Error(`الشيت المصدر رقم [${sourceSheetNumber}] غير موجود`);
+        throw new ValidationError(`الشيت المصدر رقم [${sourceSheetNumber}] غير موجود`);
       }
 
       if (!targetSheet) {
-        throw new Error(`الشيت الهدف رقم [${targetSheetNumber}] غير موجود`);
+        throw new ValidationError(`الشيت الهدف رقم [${targetSheetNumber}] غير موجود`);
       }
 
       // Verify orders belong to source sheet
@@ -261,7 +262,18 @@ export class SheetService {
       }
       const validOrderIds = orderIds.filter((id) => sourceOrderIds.includes(id));
       if (validOrderIds.length === 0) {
-        throw new Error('لا توجد أوردرات صالحة للنقل');
+        throw new ValidationError('لا توجد أوردرات صالحة للنقل');
+      }
+
+      // لا يجوز نقل أوردر متقفل حسابه بدون تسوية مالية صريحة
+      const settled = await tx.order.findMany({
+        where: { id: { in: validOrderIds }, settlementId: { not: null } },
+        select: { waybill: true },
+      });
+      if (settled.length > 0) {
+        throw new ValidationError(
+          `لا يمكن نقل أوردرات متقفل حسابها: ${settled.map(o => o.waybill).join('، ')}`
+        );
       }
 
       // Update orders

@@ -118,7 +118,15 @@ export class OrderController {
   updateOrder = asyncHandler(async (req: Request, res: Response) => {
     const { id } = schemas.idParam.parse(req.params);
     const data = schemas.orderUpdate.parse(req.body);
-    
+    if (data.status === 'RETURNED_TO_SENDER') {
+      res.status(400).json({
+        success: false,
+        error: 'الإرجاع يتم فقط عبر معاملة إرجاع — استخدم مسار المرتجعات',
+        code: 'USE_RETURN_TRANSACTION',
+      });
+      return;
+    }
+
     // Prepare update data with date conversions
     const updateData: Record<string, unknown> = { ...data };
     if (data.postponedUntil) updateData.postponedUntil = new Date(data.postponedUntil);
@@ -132,6 +140,15 @@ export class OrderController {
   bulkUpdateOrders = asyncHandler(async (req: Request, res: Response) => {
     const data = schemas.bulkOrderUpdate.parse(req.body);
     const { orderIds, mainAction, subAction, amount, cancelReason, postponeDate, selectedCourierId, selectedSheetNumber } = data;
+
+    if (mainAction === 'RETURNED_TO_SENDER') {
+      res.status(400).json({
+        success: false,
+        error: 'الإرجاع يتم فقط عبر معاملة إرجاع — استخدم مسار المرتجعات',
+        code: 'USE_RETURN_TRANSACTION',
+      });
+      return;
+    }
 
     // Translate action-based schema into Prisma update fields
     const updateData: Record<string, unknown> = {};

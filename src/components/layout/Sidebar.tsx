@@ -179,7 +179,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
           }`}
         >
-          <span>الحسابات والتقفيل</span>
+          <span>تقفيل الشيتات</span>
         </button>
 
         <button

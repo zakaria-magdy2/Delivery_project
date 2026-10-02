@@ -3,6 +3,8 @@ import { orderController } from '../controllers/orderController';
 import { companyController } from '../controllers/companyController';
 import { courierController } from '../controllers/courierController';
 import { sheetController } from '../controllers/sheetController';
+import { settlementController } from '../controllers/settlementController';
+import { returnController } from '../controllers/returnController';
 import { authController } from '../controllers/authController';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { prisma } from '../config/database';
@@ -70,5 +72,17 @@ router.post('/sheets/upsert', requireRole('admin', 'manager'), sheetController.u
 router.put('/sheets/:id', requireRole('admin', 'manager'), sheetController.updateSheet);
 router.delete('/sheets/:id', requireRole('admin'), sheetController.deleteSheet);
 router.post('/sheets/transfer', requireRole('admin', 'manager'), sheetController.transferOrders);
+
+// Settlement routes — financial close per company (server-computed, recorded)
+router.post('/settlements/preview', settlementController.preview);
+router.post('/settlements/close', requireRole('admin', 'manager'), settlementController.close);
+router.get('/settlements', settlementController.list);
+
+// Return transaction routes — references original orders, never duplicates them
+router.get('/returns/eligible', returnController.eligible);
+router.post('/returns', requireRole('admin', 'manager'), returnController.create);
+router.post('/returns/:id/complete', requireRole('admin', 'manager'), returnController.complete);
+router.post('/returns/:id/cancel', requireRole('admin', 'manager'), returnController.cancel);
+router.get('/returns', returnController.list);
 
 export default router;

@@ -152,6 +152,7 @@ model Order {
   sheet               Sheet?       @relation(fields: [sheetNumber], references: [sheetNumber])
   user                User?        @relation("OrderUser", fields: [userId], references: [id])
   userId              String?
+  settlementId        String?
   timeline            TimelineEvent[]
 
   @@index([status])
@@ -169,7 +170,33 @@ model Order {
   @@index([status, shippingDate])
   @@index([status, addedAt])
   @@index([companyId, status])
+  @@index([settlementId])
   @@map("orders")
+}
+
+model Settlement {
+  id                      String   @id @default(cuid())
+  sheetNumber             String
+  companyId               String?
+  companyName             String
+  orderIdsJson            String   @default("[]")
+  ordersCount             Int      @default(0)
+  collectedTotal          Float    @default(0)
+  companyCommissionTotal  Float    @default(0)
+  courierPayoutsTotal     Float    @default(0)
+  companyDue              Float    @default(0)
+  officeNet               Float    @default(0)
+  couriersJson            String   @default("[]")
+  status                  String   @default("Closed")
+  closedBy                String?
+  closedAt                DateTime @default(now())
+  createdAt               DateTime @default(now())
+
+  @@unique([sheetNumber, companyId])
+  @@index([companyId])
+  @@index([sheetNumber])
+  @@index([closedAt])
+  @@map("settlements")
 }
 
 model TimelineEvent {
@@ -281,4 +308,30 @@ model Setting {
   updatedAt   DateTime @updatedAt
 
   @@map("settings")
+}
+
+model ReturnTransaction {
+  id            String    @id @default(cuid())
+  orderId       String
+  companyId     String?
+  companyName   String
+  sheetNumber   String?
+  courierId     String?
+  courierName   String?
+  reason        String
+  status        String    @default("Pending")
+  selectedAt    DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  returnedAt    DateTime?
+  cancelledAt   DateTime?
+  createdBy     String?
+  returnedBy    String?
+  cancelledBy   String?
+  notes         String?
+
+  @@index([orderId])
+  @@index([status])
+  @@index([companyId])
+  @@index([createdAt])
+  @@map("return_transactions")
 }

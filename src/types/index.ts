@@ -61,6 +61,7 @@ export interface OrderItem {
   returnedToCompany?: boolean; // هل تم تسليم الطرد المرتجع للشركة الراسلة؟
   settledAt?: string; // تاريخ ووقت توريد الحساب للشركة (COLLECTED)
   settledBy?: string; // المستخدم الذي قام باعتماد توريد الحساب
+  settlementId?: string; // مرجع سجل التقفيل — يمنع إعادة احتساب نفس الأوردر
   timeline: TimelineEvent[];
 }
 

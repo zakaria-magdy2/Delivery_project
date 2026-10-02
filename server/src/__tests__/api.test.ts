@@ -644,6 +644,422 @@ describe('Sheet Endpoints', () => {
   });
 });
 
+describe('Settlement Endpoints', () => {
+  const waybill = 'WB-SETTLE-001';
+  const sheetNumber = 'SETTLE-1';
+  let settleCourierId: string;
+  let settleCompanyId: string;
+
+  beforeAll(async () => {
+    const courier = await prisma.courier.create({
+      data: { name: 'Settle Courier', phone: '01099999999', zone: 'Cairo', commission: 30 },
+    });
+    settleCourierId = courier.id;
+    const company = await prisma.company.create({
+      data: { name: 'SettleCo', commission: 40 },
+    });
+    settleCompanyId = company.id;
+    await prisma.order.create({
+      data: {
+        waybill,
+        companyId: settleCompanyId,
+        companyName: 'SettleCo',
+        customerName: 'Settle Customer',
+        phone: '01012345678',
+        address: 'Settle St',
+        zone: 'Cairo',
+        senderName: 'Settle Sender',
+        packageType: 'Box',
+        codAmount: 1000,
+        status: 'OK',
+        collectedAmount: 1000,
+        courierId: settleCourierId,
+        courierName: 'Settle Courier',
+        shippingDate: new Date(),
+      },
+    });
+    await prisma.sheet.create({
+      data: {
+        sheetNumber,
+        courierId: settleCourierId,
+        courierName: 'Settle Courier',
+        date: new Date(),
+        zone: 'Cairo',
+      },
+    });
+    await prisma.order.update({
+      where: { waybill },
+      data: { sheetNumber, status: 'OK' },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.settlement.deleteMany({ where: { sheetNumber } }).catch(() => {});
+    await prisma.order.deleteMany({ where: { waybill } }).catch(() => {});
+    await prisma.sheet.deleteMany({ where: { sheetNumber } }).catch(() => {});
+    await prisma.company.deleteMany({ where: { id: settleCompanyId } }).catch(() => {});
+    await prisma.courier.deleteMany({ where: { id: settleCourierId } }).catch(() => {});
+  });
+
+  it('POST /api/settlements/preview - computes company block without side effects', async () => {
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber });
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.companies).toHaveLength(1);
+    const block = res.body.companies[0];
+    expect(block.companyName).toBe('SettleCo');
+    expect(block.ordersCount).toBe(1);
+    expect(block.collectedTotal).toBe(1000);
+    expect(block.companyCommissionTotal).toBe(40);
+    expect(block.courierPayoutsTotal).toBe(30);
+    expect(block.companyDue).toBe(960);
+    expect(block.officeNet).toBe(10);
+  });
+
+  it('POST /api/settlements/close - closes and blocks double settlement', async () => {
+    const closeRes = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber, companyId: settleCompanyId });
+    expect(closeRes.status).toBe(201);
+    expect(closeRes.body.success).toBe(true);
+    expect(closeRes.body.records).toHaveLength(1);
+    expect(closeRes.body.settledOrderIds).toHaveLength(1);
+
+    const againRes = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber, companyId: settleCompanyId });
+    expect(againRes.status).toBe(409);
+    expect(againRes.body.code).toBe('ALREADY_SETTLED');
+  });
+
+  it('GET /api/settlements - lists records', async () => {
+    const res = await request(app)
+      .get(`/api/settlements?sheetNumber=${sheetNumber}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Return Transactions', () => {
+  const tag = `RT${Date.now()}`;
+  const waybillCR = `WB-RT-CR-${tag}`;
+  const waybillPartial = `WB-RT-P-${tag}`;
+  const waybillFollow = `WB-RT-F-${tag}`;
+  let rtCourierId: string;
+  let rtCompanyId: string;
+  let crOrderId: string;
+  let partialOrderId: string;
+  let followOrderId: string;
+
+  const createOrder = async (waybill: string, extra: Record<string, unknown> = {}) => {
+    const res = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        waybill,
+        companyName: 'RTCo',
+        customerName: 'RT Customer',
+        phone: '01012345678',
+        address: 'RT St',
+        zone: 'Cairo',
+        senderName: 'RT Sender',
+        packageType: 'Box',
+        codAmount: 500,
+        shippingDate: new Date().toISOString(),
+        ...extra,
+      });
+    expect(res.status).toBe(201);
+    return res.body.data.id as string;
+  };
+
+  beforeAll(async () => {
+    // تنظيف بقايا تشغيل سابق
+    await prisma.sheet.deleteMany({ where: { sheetNumber: { startsWith: 'RT-' } } }).catch(() => {});
+
+    const courier = await prisma.courier.create({
+      data: { name: 'RT Courier', phone: '01011112222', zone: 'Cairo', commission: 30 },
+    });
+    rtCourierId = courier.id;
+    const company = await prisma.company.create({
+      data: { name: 'RTCo', commission: 40 },
+    });
+    rtCompanyId = company.id;
+
+    crOrderId = await createOrder(waybillCR, { companyId: rtCompanyId });
+    await prisma.order.update({ where: { id: crOrderId }, data: { status: 'CR' } });
+
+    partialOrderId = await createOrder(waybillPartial, {
+      companyId: rtCompanyId,
+      courierId: rtCourierId,
+      courierName: 'RT Courier',
+    });
+    await prisma.order.update({
+      where: { id: partialOrderId },
+      data: { status: 'OK', subStatus: 'PARTIAL', collectedAmount: 200 },
+    });
+
+    followOrderId = await createOrder(waybillFollow, { companyId: rtCompanyId });
+    await prisma.order.update({ where: { id: followOrderId }, data: { status: 'FOLLOW' } });
+    // Backdate the FOLLOW transition event so the 3-day rule triggers
+    await prisma.timelineEvent.create({
+      data: {
+        orderId: followOrderId,
+        title: 'تحديث الحالة إلى FOLLOW',
+        time: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000),
+        userName: 'testadmin',
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.returnTransaction.deleteMany({
+      where: { orderId: { in: [crOrderId, partialOrderId, followOrderId] } },
+    }).catch(() => {});
+    await prisma.settlement.deleteMany({ where: { companyId: rtCompanyId } }).catch(() => {});
+    await prisma.order.deleteMany({
+      where: { waybill: { in: [waybillCR, waybillPartial, waybillFollow] } },
+    }).catch(() => {});
+    await prisma.company.deleteMany({ where: { id: rtCompanyId } }).catch(() => {});
+    await prisma.courier.deleteMany({ where: { id: rtCourierId } }).catch(() => {});
+  });
+
+  it('CR and CANCELLED generate zero commission even with overrides', async () => {
+    await prisma.order.update({
+      where: { id: crOrderId },
+      data: { companyCommission: 99, courierCommission: 99 },
+    });
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: rtCompanyId });
+    expect(res.status).toBe(200);
+    // CR order must not appear in settlement at all
+    const allIds = (res.body.companies || []).flatMap((c: { orderIds: string[] }) => c.orderIds);
+    expect(allIds).not.toContain(crOrderId);
+  });
+
+  it('transfer of a settled order is blocked', async () => {
+    // Put the partial order on a sheet and settle it properly
+    await prisma.sheet.create({
+      data: {
+        sheetNumber: 'RT-S1',
+        courierId: rtCourierId,
+        courierName: 'RT Courier',
+        date: new Date(),
+        zone: 'Cairo',
+        orderIdsJson: JSON.stringify([partialOrderId]),
+      },
+    });
+    await prisma.sheet.create({
+      data: {
+        sheetNumber: 'RT-S2',
+        courierId: rtCourierId,
+        courierName: 'RT Courier',
+        date: new Date(),
+        zone: 'Cairo',
+      },
+    });
+    await prisma.order.update({ where: { id: partialOrderId }, data: { sheetNumber: 'RT-S1' } });
+    const close2 = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: 'RT-S1', companyId: rtCompanyId });
+    expect(close2.status).toBe(201);
+
+    const tr = await request(app)
+      .post('/api/sheets/transfer')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sourceSheetNumber: 'RT-S1', targetSheetNumber: 'RT-S2', orderIds: [partialOrderId] });
+    expect(tr.status).toBe(400);
+
+    await prisma.sheet.deleteMany({ where: { sheetNumber: { in: ['RT-S1', 'RT-S2'] } } }).catch(() => {});
+  });
+
+  it('direct status flip to RETURNED_TO_SENDER is rejected', async () => {
+    const single = await request(app)
+      .put(`/api/orders/${crOrderId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'RETURNED_TO_SENDER' });
+    expect(single.status).toBe(400);
+    expect(single.body.code).toBe('USE_RETURN_TRANSACTION');
+
+    const bulk = await request(app)
+      .post('/api/orders/bulk-update')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [crOrderId], mainAction: 'RETURNED_TO_SENDER' });
+    expect(bulk.status).toBe(400);
+  });
+
+  it('FOLLOW older than 3 days is eligible, newer is not, nothing auto-created', async () => {
+    const res = await request(app)
+      .get('/api/returns/eligible')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    const found = (res.body.data || []).find(
+      (e: { order: { id: string } }) => e.order.id === followOrderId
+    );
+    expect(found).toBeDefined();
+    expect(found.reasons).toContain('FOLLOW_OVER_3_DAYS');
+
+    // Fresh FOLLOW order must NOT be eligible
+    const freshId = await createOrder(`WB-RT-FRESH-${tag}`);
+    await prisma.order.update({ where: { id: freshId }, data: { status: 'FOLLOW' } });
+    await prisma.timelineEvent.create({
+      data: { orderId: freshId, title: 'تحديث الحالة إلى FOLLOW', time: new Date(), userName: 'testadmin' },
+    });
+    const res2 = await request(app)
+      .get('/api/returns/eligible')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const freshFound = (res2.body.data || []).find(
+      (e: { order: { id: string } }) => e.order.id === freshId
+    );
+    expect(freshFound).toBeUndefined();
+    await prisma.order.delete({ where: { id: freshId } }).catch(() => {});
+
+    // Eligibility alone creates nothing
+    const txs = await request(app)
+      .get(`/api/returns?orderId=${followOrderId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(txs.body.data).toHaveLength(0);
+  });
+
+  it('return lifecycle: create, duplicate blocked, cancel, recreate, complete', async () => {
+    const c1 = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [crOrderId], reason: 'CR' });
+    expect(c1.status).toBe(201);
+    const txId = c1.body.data[0].id as string;
+
+    const dup = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [crOrderId], reason: 'CR' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.code).toBe('DUPLICATE_RETURN');
+
+    const cancel = await request(app)
+      .post(`/api/returns/${txId}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cancel.status).toBe(200);
+    expect(cancel.body.data.status).toBe('Cancelled');
+
+    const c2 = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [crOrderId], reason: 'CR' });
+    expect(c2.status).toBe(201);
+
+    const done = await request(app)
+      .post(`/api/returns/${c2.body.data[0].id}/complete`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(done.status).toBe(200);
+    expect(done.body.data.status).toBe('Returned');
+
+    const order = await prisma.order.findUnique({ where: { id: crOrderId } });
+    expect(order?.status).toBe('RETURNED_TO_SENDER');
+  });
+
+  it('settling then returning leaves the settlement untouched', async () => {
+    // partialOrderId was settled in the transfer test above
+    const rec = await prisma.settlement.findFirst({
+      where: { companyId: rtCompanyId },
+      orderBy: { closedAt: 'desc' },
+    });
+    expect(rec).toBeDefined();
+    const before = {
+      collectedTotal: rec!.collectedTotal,
+      companyCommissionTotal: rec!.companyCommissionTotal,
+      officeNet: rec!.officeNet,
+    };
+
+    const c = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [partialOrderId], reason: 'PARTIAL' });
+    expect(c.status).toBe(201);
+    const done = await request(app)
+      .post(`/api/returns/${c.body.data[0].id}/complete`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(done.status).toBe(200);
+
+    const after = await prisma.settlement.findUnique({ where: { id: rec!.id } });
+    expect(after?.collectedTotal).toBe(before.collectedTotal);
+    expect(after?.companyCommissionTotal).toBe(before.companyCommissionTotal);
+    expect(after?.officeNet).toBe(before.officeNet);
+  });
+
+  it('rate change affects future previews only', async () => {
+    await prisma.company.update({ where: { id: rtCompanyId }, data: { commission: 100 } });
+
+    // New unsettled OK order picks up the new rate in preview
+    const freshWaybill = `WB-RT-NEW-${tag}`;
+    const freshId = await createOrder(freshWaybill, { companyId: rtCompanyId });
+    await prisma.order.update({ where: { id: freshId }, data: { status: 'OK' } });
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: rtCompanyId });
+    expect(res.status).toBe(200);
+    const block = (res.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === 'RTCo'
+    );
+    expect(block).toBeDefined();
+    expect(block.ordersCount).toBe(1);
+    expect(block.companyCommissionTotal).toBe(100);
+    await prisma.order.delete({ where: { id: freshId } }).catch(() => {});
+
+    // Historical records keep the old rate
+    const historic = await prisma.settlement.findMany({ where: { companyId: rtCompanyId } });
+    expect(historic.length).toBeGreaterThan(0);
+    for (const h of historic) {
+      expect(h.companyCommissionTotal).toBe(40);
+    }
+  });
+
+  it('multi-company sheet settles each company separately', async () => {
+    const co2 = await prisma.company.create({ data: { name: `RTCo2-${tag}`, commission: 50 } });
+    const wb = `WB-RT-MC-${tag}`;
+    const oid = await createOrder(wb, { companyName: `RTCo2-${tag}` });
+    await prisma.sheet.create({
+      data: {
+        sheetNumber: 'RT-MC',
+        courierId: rtCourierId,
+        courierName: 'RT Courier',
+        date: new Date(),
+        zone: 'Cairo',
+      },
+    });
+    await prisma.order.update({
+      where: { id: oid },
+      data: { companyId: co2.id, status: 'OK', subStatus: 'FULL', collectedAmount: 700, sheetNumber: 'RT-MC' },
+    });
+    const prev = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: 'RT-MC' });
+    expect(prev.status).toBe(200);
+    const ours = (prev.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === `RTCo2-${tag}`
+    );
+    expect(ours).toBeDefined();
+    expect(ours.ordersCount).toBe(1);
+    expect(ours.companyCommissionTotal).toBe(50);
+    expect(ours.companyDue).toBe(650);
+
+    await prisma.settlement.deleteMany({ where: { companyId: co2.id } }).catch(() => {});
+    await prisma.order.delete({ where: { id: oid } }).catch(() => {});
+    await prisma.sheet.deleteMany({ where: { sheetNumber: 'RT-MC' } }).catch(() => {});
+    await prisma.company.delete({ where: { id: co2.id } }).catch(() => {});
+  });
+});
+
 describe('Authorization', () => {
   it('unauthenticated request to protected route returns 401', async () => {
     const res = await request(app).get('/api/orders');

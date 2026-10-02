@@ -237,11 +237,6 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
           );
         }
 
-        const isPartialReturn =
-          newStatus === 'OK' &&
-          (subStatus === 'PARTIAL' || subStatus === 'SHIPPING_ONLY' || subStatus === 'EXCHANGE');
-        const reverseWaybill = isPartialReturn ? `${row.order.waybill}R` : row.order.reverseWaybill;
-
         const updatedOrder = {
           ...order,
           status: newStatus,
@@ -255,7 +250,6 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
             bulkAction.mainAction === 'OD'
               ? sanitizeInput(bulkAction.selectedSheetNumber)
               : order.sheetNumber,
-          reverseWaybill,
           partialDetails: partialDetails || order.partialDetails,
           // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق
           deliveredAt: newStatus === 'OK' ? new Date().toISOString() : order.deliveredAt,
@@ -265,10 +259,7 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
               title: actionTitle,
               time: timeStr,
               user: currentUser,
-              notes:
-                reverseWaybill && reverseWaybill !== order.reverseWaybill
-                  ? `${finalNotes} — (${reverseWaybill})`
-                  : finalNotes,
+              notes: finalNotes,
             },
           ],
         };

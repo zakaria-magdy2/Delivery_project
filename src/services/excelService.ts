@@ -81,7 +81,6 @@ export const exportReturnsToExcel = async (orders: OrderItem[], title: string): 
       'كود البوليصة': o.waybill,
       'الشركة الراسلة': o.companyName || o.senderName || '',
       'كود التاجر': o.merchantCode || '',
-      'البوليصة العكسية': o.reverseWaybill || '',
       'اسم العميل': o.customerName,
       'رقم الهاتف': o.phone,
       العنوان: o.address,
@@ -138,7 +137,6 @@ export const exportSettlementToExcel = async (
       return {
         م: idx + 1,
         'كود البوليصة': o.waybill,
-        'البوليصة العكسية': o.reverseWaybill || '',
         'اسم العميل': o.customerName,
         'رقم الهاتف': o.phone,
         المندوب: o.courierName || '',

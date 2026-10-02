@@ -6,6 +6,7 @@ export default defineConfig({
   base: './',
   test: {
     environment: 'jsdom',
-    globals: true
+    globals: true,
+    exclude: ['**/node_modules/**', '**/dist/**', 'server/**']
   }
 });

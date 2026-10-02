@@ -23,6 +23,8 @@ const STORAGE_KEYS = {
   CURRENT_USER: 'sh_current_user_v7',
   ARCHIVE: 'sh_archive_v7',
   ZONES: 'sh_zones_v7',
+  SETTLEMENTS: 'sh_settlements_v7',
+  RETURNS: 'sh_returns_v7',
 } as const;
 
 // قراءة آمنة من localStorage مع معالجة الأخطاء
@@ -114,6 +116,81 @@ export const saveZones = (zones: string[]): void => {
   } catch (e) {
     logger.error('Failed to save zones to storage', e);
     throw new Error('فشل حفظ خطوط السير في الذاكرة المحلية');
+  }
+};
+
+// ===================== معاملات الإرجاع المحلية =====================
+export interface LocalReturnTransaction {
+  id: string;
+  orderId: string;
+  companyId?: string | null;
+  companyName: string;
+  sheetNumber?: string | null;
+  courierId?: string | null;
+  courierName?: string | null;
+  reason: string;
+  status: 'Pending' | 'Returned' | 'Cancelled';
+  selectedAt: string;
+  createdAt: string;
+  returnedAt?: string | null;
+  cancelledAt?: string | null;
+  createdBy?: string | null;
+  returnedBy?: string | null;
+  cancelledBy?: string | null;
+  notes?: string | null;
+}
+
+export const loadReturnTransactions = (): LocalReturnTransaction[] =>
+  safeParse<LocalReturnTransaction[]>(STORAGE_KEYS.RETURNS, []);
+
+export const saveReturnTransactions = (records: LocalReturnTransaction[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEYS.RETURNS, JSON.stringify(records));
+  } catch (e) {
+    logger.error('Failed to save return transactions to storage', e);
+    throw new Error('فشل حفظ معاملات الإرجاع في الذاكرة المحلية');
+  }
+};
+
+// بداية فترة المتابعة الحالية من الرحلة — لا تحسب من الإنشاء أو الشيت
+export const FOLLOW_OVERDUE_MS = 3 * 24 * 60 * 60 * 1000;
+
+export const getFollowStart = (order: {
+  timeline?: Array<{ title?: string; time?: string }> | null;
+}): Date | null => {
+  const events = order.timeline || [];
+  let latest: Date | null = null;
+  for (const e of events) {
+    const title = e.title || '';
+    if (!title.includes('FOLLOW') && !title.startsWith('متابعة')) continue;
+    if (!e.time) continue;
+    const t = new Date(e.time);
+    if (isNaN(t.getTime())) continue;
+    if (!latest || t > latest) latest = t;
+  }
+  return latest;
+};
+
+export const isFollowOverdue = (
+  order: { status: string; timeline?: Array<{ title?: string; time?: string }> | null },
+  now: Date = new Date()
+): boolean => {
+  if (order.status !== 'FOLLOW') return false;
+  const start = getFollowStart(order);
+  if (!start) return false;
+  return now.getTime() - start.getTime() > FOLLOW_OVERDUE_MS;
+};
+
+// ===================== سجلات التقفيل المحلية =====================
+export const loadSettlements = (): Record<string, unknown>[] =>
+  safeParse<Record<string, unknown>[]>(STORAGE_KEYS.SETTLEMENTS, []);
+
+export const saveSettlements = (records: Record<string, unknown>[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEYS.SETTLEMENTS, JSON.stringify(records));
+  } catch (e) {
+    logger.error('Failed to save settlements to storage', e);
+    throw new Error('فشل حفظ سجلات التقفيل في الذاكرة المحلية');
   }
 };
 

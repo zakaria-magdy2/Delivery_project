@@ -8,12 +8,17 @@ import {
   loadSheets,
   loadArchive,
   loadZones,
+  loadSettlements,
+  loadReturnTransactions,
   saveCompanies,
   saveOrders,
   saveCouriers,
   saveSheets,
   saveArchive,
   saveZones,
+  saveSettlements,
+  saveReturnTransactions,
+  isFollowOverdue,
   upsertSheets,
   bulkImportOrders,
   getCurrentUser,
@@ -35,7 +40,6 @@ import {
   serverLoadOrders,
   serverLoadArchive,
   serverBulkCreateOrders,
-  serverUpdateOrderStatus,
   serverUpdateOrder,
   serverLoadSheets,
   serverCreateSheet,
@@ -43,6 +47,28 @@ import {
   serverGetSheetByNumber,
   serverDeleteSheet,
 } from '../services/serverOrders';
+import {
+  serverPreviewSettlement,
+  serverCloseSettlement,
+  type SettlementPreview,
+  type SettlementRecord,
+} from '../services/serverSettlements';
+import {
+  serverFetchReturnEligible,
+  serverCreateReturns,
+  serverCompleteReturn,
+  serverCancelReturn,
+  serverListReturns,
+  type ReturnReason,
+  type ReturnTransactionRecord,
+  type ReturnEligibleEntry,
+} from '../services/serverReturns';
+import {
+  filterSettlementOrders,
+  computeCompanyBlocks,
+  sumTotals,
+  type SettlementScopeInput,
+} from '../services/settlementCalc';
 import {
   DEFAULT_COMPANIES,
   DEFAULT_COURIERS,
@@ -242,215 +268,406 @@ export const useLogisticsData = () => {
 
   const detailOrders = useMemo(() => [...archiveOrders, ...orders], [archiveOrders, orders]);
 
-  const handleReturnOrders = useCallback(
-    async (orderIdsToReturn: string[]) => {
+  // الأوردرات المؤهلة للإرجاع — نفس قواعد السيرفر محليا (قراءة فقط، لا تنشئ شيئا)
+  const getLocalReturnEligible = useCallback(() => {
+    const pool = [...orders, ...archiveOrders];
+    const seen = new Map<string, OrderItem>();
+    for (const o of pool) {
+      if (!seen.has(o.id)) seen.set(o.id, o);
+    }
+    const out: Array<{ order: OrderItem; reasons: ReturnReason[]; followOverdue: boolean }> = [];
+    for (const o of seen.values()) {
+      if (o.status === 'RETURNED_TO_SENDER') continue;
+      let reasons: ReturnReason[] = [];
+      if (o.status === 'CR') reasons = ['CR'];
+      else if (o.status === 'CANCELLED') reasons = ['CANCEL_SHIPMENT'];
+      else if (
+        (o.status === 'OK' || o.status === 'COLLECTED') &&
+        (o.subStatus === 'PARTIAL' || o.subStatus === 'SHIPPING_ONLY' || o.subStatus === 'EXCHANGE')
+      )
+        reasons = [o.subStatus];
+      else if (o.status === 'FOLLOW' && isFollowOverdue(o)) reasons = ['FOLLOW_OVER_3_DAYS'];
+      if (reasons.length === 0) continue;
+      out.push({ order: o, reasons, followOverdue: reasons.includes('FOLLOW_OVER_3_DAYS') });
+    }
+    return out;
+  }, [orders, archiveOrders]);
+
+  const fetchReturnEligible = useCallback(async (): Promise<ReturnEligibleEntry[]> => {
+    if (DATA_MODE === 'server') {
+      return serverFetchReturnEligible();
+    }
+    return getLocalReturnEligible().map(e => ({
+      order: {
+        id: e.order.id,
+        waybill: e.order.waybill,
+        customerName: e.order.customerName,
+        phone: e.order.phone,
+        companyId: e.order.companyId || null,
+        companyName: e.order.companyName,
+        courierName: e.order.courierName || null,
+        sheetNumber: e.order.sheetNumber || null,
+        status: e.order.status,
+        subStatus: e.order.subStatus || null,
+        codAmount: e.order.codAmount,
+        collectedAmount: e.order.collectedAmount ?? null,
+      },
+      reasons: e.reasons,
+      followOverdue: e.followOverdue,
+      hasActiveReturn: loadReturnTransactions().some(r => r.orderId === e.order.id && r.status === 'Pending'),
+    }));
+  }, [getLocalReturnEligible]);
+
+  const fetchReturnTransactions = useCallback(async (): Promise<ReturnTransactionRecord[]> => {
+    if (DATA_MODE === 'server') {
+      return serverListReturns();
+    }
+    return loadReturnTransactions().map(r => ({ ...r }) as ReturnTransactionRecord);
+  }, []);
+
+  // نقل أوردر منشور إلى الأرشيف محليا بعد التنفيذ على السيرفر (بدون أي تكرار)
+  const moveReturnedToArchive = useCallback(
+    (orderIds: string[], by: string) => {
       const today = getTodayDateStr();
       const timeStr = formatArabicDateTime();
+      const idSet = new Set(orderIds);
 
-      let succeededIds = new Set<string>();
-
-      if (DATA_MODE === 'server') {
-        const pool = [...orders, ...archiveOrders];
-        const ordersToReturnNow = pool.filter(o => orderIdsToReturn.includes(o.id));
-        const results = await Promise.allSettled(
-          ordersToReturnNow.map(async o => {
-            if (o.status === 'OK' || o.status === 'COLLECTED') {
-              // For delivered/collected orders with return items (PARTIAL/EXCHANGE/SHIPPING_ONLY), keep status and mark returnedAt
-              await serverUpdateOrderStatus(o.id, o.status, o.subStatus, o.collectedAmount);
-            } else {
-              await serverUpdateOrderStatus(
-                o.id,
-                'RETURNED_TO_SENDER' as OrderStatus,
-                undefined,
-                o.collectedAmount
-              );
-            }
-            return o.id;
-          })
-        );
-        results.forEach((r, i) => {
-          if (r.status === 'fulfilled') succeededIds.add(ordersToReturnNow[i].id);
-        });
-        const failedCount = orderIdsToReturn.length - succeededIds.size;
-        if (failedCount > 0) {
-          logger.warn(`Return: ${failedCount} orders failed to update on server`);
-        }
-      } else {
-        succeededIds = new Set(orderIdsToReturn);
-      }
-
-      if (succeededIds.size === 0) return;
-
-      const returnedItemsToArchive: OrderItem[] = [];
-
-      // 1. Update in active orders
-      const updatedActiveOrders = orders
-        .map(o => {
-          if (!succeededIds.has(o.id)) return o;
-
-          const revWaybill = o.reverseWaybill || (o.waybill ? `${o.waybill}R` : '');
-          const isOkWithReturn =
-            (o.status === 'OK' || o.status === 'COLLECTED') &&
-            (o.subStatus === 'PARTIAL' || o.subStatus === 'SHIPPING_ONLY' || o.subStatus === 'EXCHANGE');
-
-          // Archive record for the return
-          returnedItemsToArchive.push({
-            ...o,
-            id: isOkWithReturn ? `ret-${o.id}-${Date.now()}` : o.id,
-            waybill: isOkWithReturn && revWaybill ? revWaybill : o.waybill,
-            previousStatus: o.status,
-            status: 'RETURNED_TO_SENDER' as const,
-            returnedDate: today,
-            returnedAt: timeStr,
-            returnedBy: currentUser,
-            returnedToCompany: true,
-            notes: isOkWithReturn
-              ? `طرد مرتجع تابع للبوليصة الأصلية [${o.waybill}] — نوع العملية: ${o.subStatus === 'EXCHANGE' ? 'استبدال' : o.subStatus === 'PARTIAL' ? 'تسليم جزئي' : 'شحن فقط'}`
-              : o.notes,
-            timeline: [
-              ...(o.timeline || []),
-              {
-                title: isOkWithReturn ? `إرجاع طرد مرتجع (${revWaybill}) للشركة` : 'إرجاع للشركة (مرتجع)',
-                time: timeStr,
-                user: currentUser,
-                notes: `تم تسليم المرتجع للشركة الراسلة (${o.companyName})`,
-              },
-            ],
-          });
-
-          // If it was OK with partial/exchange return, keep it in active orders as OK with returnedToCompany: true
-          if (isOkWithReturn) {
-            return {
-              ...o,
-              returnedDate: today,
-              returnedAt: timeStr,
-              returnedBy: currentUser,
-              returnedToCompany: true,
-              timeline: [
-                ...(o.timeline || []),
-                {
-                  title: `تم إرجاع الطرد المرتجع (${revWaybill}) للشركة الراسلة`,
-                  time: timeStr,
-                  user: currentUser,
-                  notes: `تم تسليم الطرد المرتجع للشركة الراسلة (${o.companyName}) بنجاح`,
-                },
-              ],
-            };
-          }
-
-          // For cancelled / CR, it leaves active orders to archive
-          return null;
-        })
-        .filter((o): o is OrderItem => o !== null);
-
-      // 2. Also update in archiveOrders if the order was already archived (e.g. settled COLLECTED order)
-      const updatedArchiveOrders = archiveOrders.map(o => {
-        if (!succeededIds.has(o.id)) return o;
-        const revWaybill = o.reverseWaybill || (o.waybill ? `${o.waybill}R` : '');
-        return {
+      const moved: OrderItem[] = [];
+      const remaining = orders.filter(o => {
+        if (!idSet.has(o.id)) return true;
+        moved.push({
           ...o,
+          previousStatus: o.status,
+          status: 'RETURNED_TO_SENDER' as const,
           returnedDate: today,
           returnedAt: timeStr,
-          returnedBy: currentUser,
+          returnedBy: by,
           returnedToCompany: true,
           timeline: [
             ...(o.timeline || []),
             {
-              title: `تم إرجاع الطرد المرتجع (${revWaybill}) للشركة الراسلة`,
+              title: 'إرجاع الشحنة للشركة الراسلة',
               time: timeStr,
-              user: currentUser,
-              notes: `تم تسليم الطرد المرتجع للشركة الراسلة (${o.companyName}) بنجاح`,
+              user: by,
+              notes: `تم تنفيذ الإرجاع — الأوردر الأصلي [${o.waybill}]`,
             },
           ],
-        };
+        });
+        return false;
       });
+      const movedArchive = archiveOrders
+        .filter(o => idSet.has(o.id))
+        .map(o => ({
+          ...o,
+          previousStatus: o.status,
+          status: 'RETURNED_TO_SENDER' as const,
+          returnedDate: today,
+          returnedAt: timeStr,
+          returnedBy: by,
+          returnedToCompany: true,
+        }));
 
-      setOrders(updatedActiveOrders);
-      saveOrders(updatedActiveOrders);
-
-      setArchiveOrders(() => {
-        const combined = [...returnedItemsToArchive, ...updatedArchiveOrders];
-        // Deduplicate by ID
+      setOrders(remaining);
+      saveOrders(remaining);
+      setArchiveOrders(prev => {
+        const combined = [...moved, ...movedArchive, ...prev];
         const seen = new Set<string>();
-        const deduped: OrderItem[] = [];
-        for (const item of combined) {
-          if (!seen.has(item.id)) {
-            seen.add(item.id);
-            deduped.push(item);
-          }
-        }
+        const deduped = combined.filter(item => {
+          if (seen.has(item.id)) return false;
+          seen.add(item.id);
+          return true;
+        });
         saveArchive(deduped);
         return deduped;
+      });
+      playBeep('success');
+    },
+    [orders, archiveOrders]
+  );
+
+  const handleCreateReturnTransactions = useCallback(
+    async (orderIds: string[], reason: ReturnReason, notes?: string): Promise<ReturnTransactionRecord[]> => {
+      if (DATA_MODE === 'server') {
+        try {
+          return await serverCreateReturns(orderIds, reason, notes);
+        } catch (err) {
+          logger.error('Failed to create return transactions:', err);
+          playBeep('error');
+          throw err;
+        }
+      }
+      const pool = [...orders, ...archiveOrders];
+      const existing = loadReturnTransactions();
+      const created: ReturnTransactionRecord[] = [];
+      const now = new Date().toISOString();
+      for (const oid of orderIds) {
+        const o = pool.find(x => x.id === oid);
+        if (!o) throw new Error('الأوردر غير موجود');
+        if (existing.some(r => r.orderId === oid && r.status === 'Pending')) {
+          throw new Error(`البوليصة [${o.waybill}] لها معاملة إرجاع نشطة بالفعل`);
+        }
+        created.push({
+          id: `rt-${Date.now()}-${oid}`,
+          orderId: oid,
+          companyId: o.companyId || null,
+          companyName: o.companyName,
+          sheetNumber: o.sheetNumber || null,
+          courierId: o.courierId || null,
+          courierName: o.courierName || null,
+          reason,
+          status: 'Pending',
+          selectedAt: now,
+          createdAt: now,
+          createdBy: currentUser,
+          notes: notes || null,
+        });
+      }
+      saveReturnTransactions([...created.map(c => ({ ...c })), ...existing]);
+      playBeep('success');
+      return created;
+    },
+    [orders, archiveOrders, currentUser]
+  );
+
+  const handleCompleteReturn = useCallback(
+    async (id: string): Promise<void> => {
+      if (DATA_MODE === 'server') {
+        try {
+          const rec = await serverCompleteReturn(id);
+          if (rec.orderId) moveReturnedToArchive([rec.orderId], currentUser);
+          return;
+        } catch (err) {
+          logger.error('Failed to complete return:', err);
+          playBeep('error');
+          throw err;
+        }
+      }
+      const existing = loadReturnTransactions();
+      const rec = existing.find(r => r.id === id);
+      if (!rec) throw new Error('معاملة الإرجاع غير موجودة');
+      if (rec.status !== 'Pending') throw new Error('هذه المعاملة ليست نشطة ولا يمكن تنفيذها');
+      const now = new Date().toISOString();
+      saveReturnTransactions(
+        existing.map(r =>
+          r.id === id ? { ...r, status: 'Returned' as const, returnedAt: now, returnedBy: currentUser } : r
+        )
+      );
+      moveReturnedToArchive([rec.orderId], currentUser);
+    },
+    [currentUser, moveReturnedToArchive]
+  );
+
+  const handleCancelReturn = useCallback(
+    async (id: string): Promise<void> => {
+      if (DATA_MODE === 'server') {
+        try {
+          await serverCancelReturn(id);
+          return;
+        } catch (err) {
+          logger.error('Failed to cancel return:', err);
+          playBeep('error');
+          throw err;
+        }
+      }
+      const existing = loadReturnTransactions();
+      const rec = existing.find(r => r.id === id);
+      if (!rec) throw new Error('معاملة الإرجاع غير موجودة');
+      if (rec.status !== 'Pending') throw new Error('لا يمكن إلغاء معاملة غير نشطة');
+      const now = new Date().toISOString();
+      saveReturnTransactions(
+        existing.map(r =>
+          r.id === id ? { ...r, status: 'Cancelled' as const, cancelledAt: now, cancelledBy: currentUser } : r
+        )
+      );
+    },
+    [currentUser]
+  );
+
+  // معاينة التقفيل — محسوبة في السيرفر، ومحليا عند غيابه
+  const handlePreviewSettlement = useCallback(
+    async (input: SettlementScopeInput): Promise<SettlementPreview> => {
+      if (DATA_MODE === 'server') {
+        return serverPreviewSettlement(input);
+      }
+      const pool = filterSettlementOrders(orders, input);
+      const blocks = computeCompanyBlocks(pool, companies, couriers);
+      const localRecords = loadSettlements();
+      const scopeSheets = [
+        ...new Set([
+          ...(input.sheetNumbers || []),
+          ...(input.sheetNumber ? [input.sheetNumber] : []),
+          ...pool.map(o => o.sheetNumber).filter(Boolean),
+        ]),
+      ] as string[];
+      for (const rec of localRecords) {
+        const sn = String(rec.sheetNumber || '');
+        if (!scopeSheets.includes(sn)) continue;
+        if (input.companyId && String(rec.companyId || '') !== input.companyId) continue;
+        if (!input.companyId && input.companyName && String(rec.companyName) !== input.companyName) continue;
+        const already = blocks.some(
+          b => b.companyName === String(rec.companyName) && b.sheetNumbers.includes(sn)
+        );
+        if (already) continue;
+        blocks.push({
+          companyId: (rec.companyId as string) || null,
+          companyName: String(rec.companyName || ''),
+          sheetNumbers: [sn],
+          orderIds: [],
+          orders: [],
+          ordersCount: 0,
+          collectedTotal: 0,
+          companyCommissionTotal: 0,
+          courierPayoutsTotal: 0,
+          companyDue: 0,
+          officeNet: 0,
+          couriers: [],
+          isFullyClosed: true,
+        });
+      }
+      const withStatus = blocks.map(b => {
+        const rec = localRecords.find(
+          r =>
+            b.sheetNumbers.some(sn => String(r.sheetNumber) === sn) && String(r.companyName) === b.companyName
+        );
+        return {
+          ...b,
+          closedRecord: (rec as Record<string, unknown> | undefined) ?? null,
+          isFullyClosed: !!rec && b.ordersCount === 0,
+        };
+      });
+      return { companies: withStatus, totals: sumTotals(withStatus) };
+    },
+    [orders, companies, couriers]
+  );
+
+  const applySettledLocally = useCallback(
+    (settledIds: Set<string>, settlementIdByOrder: Map<string, string>) => {
+      const timeStr = formatArabicDateTime();
+      const settledItemsToArchive: OrderItem[] = [];
+
+      orders.forEach(o => {
+        if (settledIds.has(o.id)) {
+          const collected = o.collectedAmount ?? 0;
+          settledItemsToArchive.push({
+            ...o,
+            previousStatus: o.status,
+            status: 'COLLECTED' as OrderStatus,
+            settledAt: timeStr,
+            settledBy: currentUser,
+            settlementId: settlementIdByOrder.get(o.id),
+            timeline: [
+              ...(o.timeline || []),
+              {
+                title: 'توريد وتصفية الحساب للشركة (COLLECTED)',
+                time: timeStr,
+                user: currentUser,
+                notes: `تم توريد وتصفية الحساب مع الشركة الراسلة (${o.companyName}) بمبلغ محصل (${collected} ج.م) ونقل الشحنة للأرشيف`,
+              },
+            ],
+          });
+        }
+      });
+
+      if (settledItemsToArchive.length === 0) return;
+
+      // 1. Remove from active orders in the branch/system
+      setOrders(prevOrders => {
+        const remainingOrders = prevOrders.filter(o => !settledIds.has(o.id));
+        saveOrders(remainingOrders);
+        return remainingOrders;
+      });
+
+      // 2. Add to archiveOrders (archived settled shipments)
+      setArchiveOrders(prevArchive => {
+        const newArchive = [...settledItemsToArchive, ...prevArchive];
+        saveArchive(newArchive);
+        return newArchive;
       });
 
       playBeep('success');
     },
-    [currentUser, orders, archiveOrders]
+    [currentUser, orders]
   );
 
-  const handleSettleOrders = useCallback(
-    async (orderIdsToSettle: string[]) => {
-      const timeStr = formatArabicDateTime();
-      let succeededIds = new Set<string>();
-
+  // تقفيل شركة داخل شيتات — سجل مستقل لكل (شيت + شركة)، يمنع التكرار
+  const handleCloseCompanySettlement = useCallback(
+    async (input: {
+      sheetNumbers: string[];
+      companyId?: string;
+      companyName?: string;
+    }): Promise<{ records: SettlementRecord[]; settledOrderIds: string[] }> => {
       if (DATA_MODE === 'server') {
-        const ordersToSettleNow = orders.filter(o => orderIdsToSettle.includes(o.id));
-        const results = await Promise.allSettled(
-          ordersToSettleNow.map(async o => {
-            await serverUpdateOrderStatus(o.id, 'COLLECTED' as OrderStatus, o.subStatus, o.collectedAmount);
-            return o.id;
-          })
-        );
-        results.forEach((r, i) => {
-          if (r.status === 'fulfilled') succeededIds.add(ordersToSettleNow[i].id);
-        });
-      } else {
-        succeededIds = new Set(orderIdsToSettle);
-      }
-
-      if (succeededIds.size > 0) {
-        const settledItemsToArchive: OrderItem[] = [];
-
-        orders.forEach(o => {
-          if (succeededIds.has(o.id)) {
-            const collected = o.collectedAmount ?? 0;
-            settledItemsToArchive.push({
-              ...o,
-              previousStatus: o.status,
-              status: 'COLLECTED' as OrderStatus,
-              settledAt: timeStr,
-              settledBy: currentUser,
-              timeline: [
-                ...(o.timeline || []),
-                {
-                  title: 'توريد وتصفية الحساب للشركة (COLLECTED)',
-                  time: timeStr,
-                  user: currentUser,
-                  notes: `تم توريد وتصفية الحساب مع الشركة الراسلة (${o.companyName}) بمبلغ محصل (${collected} ج.م) ونقل الشحنة للأرشيف`,
-                },
-              ],
-            });
+        try {
+          const { records, settledOrderIds } = await serverCloseSettlement({
+            sheetNumbers: input.sheetNumbers,
+            companyId: input.companyId,
+            companyName: input.companyName,
+          });
+          const recByOrder = new Map<string, string>();
+          for (const rec of records) {
+            for (const oid of rec.orderIds) recByOrder.set(oid, rec.id);
           }
-        });
-
-        // 1. Remove from active orders in the branch/system
-        setOrders(prevOrders => {
-          const remainingOrders = prevOrders.filter(o => !succeededIds.has(o.id));
-          saveOrders(remainingOrders);
-          return remainingOrders;
-        });
-
-        // 2. Add to archiveOrders (archived settled shipments)
-        setArchiveOrders(prevArchive => {
-          const newArchive = [...settledItemsToArchive, ...prevArchive];
-          saveArchive(newArchive);
-          return newArchive;
-        });
-
-        playBeep('success');
+          applySettledLocally(new Set(settledOrderIds), recByOrder);
+          return { records, settledOrderIds };
+        } catch (err) {
+          logger.error('Failed to close company settlement:', err);
+          playBeep('error');
+          throw err;
+        }
       }
+
+      // Local mode: same rules, records kept on device
+      const pool = filterSettlementOrders(orders, input);
+      if (pool.length === 0) {
+        const localRecords = loadSettlements();
+        const dup = localRecords.some(
+          r =>
+            input.sheetNumbers.includes(String(r.sheetNumber)) &&
+            (input.companyId ? String(r.companyId) === input.companyId : true) &&
+            (!input.companyName || String(r.companyName) === input.companyName)
+        );
+        playBeep('error');
+        throw new Error(
+          dup
+            ? 'تم تقفيل هذه الشركة لهذا الشيت من قبل — لا يمكن التقفيل مرتين'
+            : 'لا توجد أوردرات مؤهلة للتقفيل في النطاق المحدد'
+        );
+      }
+      const blocks = computeCompanyBlocks(pool, companies, couriers);
+      const timeStr = formatArabicDateTime();
+      const existing = loadSettlements();
+      const newRecords: SettlementRecord[] = blocks.flatMap(b =>
+        b.sheetNumbers.map((sn, i) => {
+          const inSheet = pool.filter(o => o.sheetNumber === sn && b.orderIds.includes(o.id));
+          const sub = computeCompanyBlocks(inSheet, companies, couriers)[0];
+          const body = sub || b;
+          return {
+            id: `st-${Date.now()}-${i}`,
+            sheetNumber: sn,
+            companyId: b.companyId,
+            companyName: b.companyName,
+            orderIds: body.orderIds,
+            ordersCount: body.ordersCount,
+            collectedTotal: body.collectedTotal,
+            companyCommissionTotal: body.companyCommissionTotal,
+            courierPayoutsTotal: body.courierPayoutsTotal,
+            companyDue: body.companyDue,
+            officeNet: body.officeNet,
+            couriers: body.couriers,
+            closedBy: currentUser,
+            closedAt: timeStr,
+          };
+        })
+      );
+      saveSettlements([...newRecords.map(r => ({ ...r })), ...existing]);
+      const recByOrder = new Map<string, string>();
+      for (const rec of newRecords) {
+        for (const oid of rec.orderIds) recByOrder.set(oid, rec.id);
+      }
+      applySettledLocally(new Set(pool.map(o => o.id)), recByOrder);
+      return { records: newRecords, settledOrderIds: pool.map(o => o.id) };
     },
-    [currentUser, orders]
+    [orders, companies, couriers, currentUser, applySettledLocally]
   );
 
   const handleAddCompany = useCallback(async (newComp: CompanyItem) => {
@@ -727,6 +944,12 @@ export const useLogisticsData = () => {
       const sourceNum = sourceSheetNumber || orders.find(o => orderIds.includes(o.id))?.sheetNumber || '';
       if (sourceNum && sourceNum === targetNum) throw new Error('الشيت الهدف هو نفس الشيت الحالي');
       if (orderIds.length === 0) return;
+      const settledSelected = orders.filter(o => orderIds.includes(o.id) && o.settlementId);
+      if (settledSelected.length > 0) {
+        throw new Error(
+          `لا يمكن نقل أوردرات متقفل حسابها: ${settledSelected.map(o => o.waybill).join('، ')}`
+        );
+      }
 
       let targetSheet = sheets.find(s => s.sheetNumber === targetNum);
       const sourceSheet = sourceNum ? sheets.find(s => s.sheetNumber === sourceNum) : undefined;
@@ -877,8 +1100,13 @@ export const useLogisticsData = () => {
     handleSelectUser,
     handleBackup,
     handleRestore,
-    handleReturnOrders,
-    handleSettleOrders,
+    fetchReturnEligible,
+    fetchReturnTransactions,
+    handleCreateReturnTransactions,
+    handleCompleteReturn,
+    handleCancelReturn,
+    handlePreviewSettlement,
+    handleCloseCompanySettlement,
     handleAddCompany,
     handleUpdateCompany,
     handleDeleteCompany,
