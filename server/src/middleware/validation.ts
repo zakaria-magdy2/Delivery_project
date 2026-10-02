@@ -89,7 +89,8 @@ export const schemas = {
   }),
   
   orderUpdate: z.object({
-    status: z.enum(['BL', 'OD', 'OK', 'CANCELLED', 'CR', 'COLLECTED', 'RETURNED_TO_SENDER', 'POSTPONED', 'FOLLOW']).optional(),
+    // COLLECTED لا تُمنح يدويا إطلاقا — تنتج فقط من تقفيل حساب الشركة
+    status: z.enum(['BL', 'OD', 'OK', 'CANCELLED', 'CR', 'RETURNED_TO_SENDER', 'POSTPONED', 'FOLLOW']).optional(),
     subStatus: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
     collectedAmount: z.number().nonnegative().optional(),
     holdReason: z.string().optional(),
@@ -97,7 +98,6 @@ export const schemas = {
     courierId: z.string().optional(),
     courierName: z.string().optional(),
     sheetNumber: z.string().optional(),
-    reverseWaybill: z.string().optional(),
     partialDetails: z.string().optional(),
     deliveredAt: flexibleDate.optional(),
     pieceCount: z.number().int().nonnegative().optional(),
@@ -108,7 +108,8 @@ export const schemas = {
   // Bulk order update
   bulkOrderUpdate: z.object({
     orderIds: z.array(z.string()).min(1),
-    mainAction: z.enum(['OK', 'OD', 'CR', 'CANCELLED', 'POSTPONED', 'FOLLOW', 'RETURNED_TO_SENDER', 'BL', 'COLLECTED']),
+    // COLLECTED لا تُمنح يدويا إطلاقا — تنتج فقط من تقفيل حساب الشركة
+    mainAction: z.enum(['OK', 'OD', 'CR', 'CANCELLED', 'POSTPONED', 'FOLLOW', 'RETURNED_TO_SENDER', 'BL']),
     subAction: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
     amount: z.number().nonnegative().optional(),
     cancelReason: z.string().optional(),

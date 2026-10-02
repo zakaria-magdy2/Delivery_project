@@ -193,13 +193,13 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
             notes = `تسليم كلي واستلام كامل المبلغ (${o.codAmount} ج.م)`;
           } else if (bulkAction.subAction === 'PARTIAL') {
             finalCollected = bulkAction.amount;
-            notes = `تسليم جزئي واستلام مبلغ (${finalCollected} ج.م) — تم إنشاء بوليصة عكسية`;
+            notes = `تسليم جزئي واستلام مبلغ (${finalCollected} ج.م) — الجزء المرتجع يعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'SHIPPING_ONLY') {
             finalCollected = bulkAction.amount;
-            notes = `تحصيل مصاريف الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تم إنشاء بوليصة عكسية`;
+            notes = `تحصيل مصاريف الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'EXCHANGE') {
             finalCollected = bulkAction.amount >= 0 ? bulkAction.amount : 0;
-            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} — تم إنشاء بوليصة عكسية`;
+            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} — يعالج عبر معاملة إرجاع منفصلة`;
           }
         } else if (bulkAction.mainAction === 'CR') {
           newStatus = 'CR';

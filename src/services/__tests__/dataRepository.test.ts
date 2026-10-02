@@ -6,6 +6,9 @@ import {
   hasUpdateHistory,
   getFollowStart,
   isFollowOverdue,
+  isFollowEntryTitle,
+  applicableReturnReasons,
+  findLocalDuplicateSettlement,
   upsertSheets,
   getNextSheetNumber,
   getCurrentUser,
@@ -14,6 +17,7 @@ import {
   importSnapshot,
 } from '../dataRepository';
 import { computeCompanyBlocks, filterSettlementOrders } from '../settlementCalc';
+import { companyCommissionOfOrder } from '../serverSettlements';
 import type { OrderItem, SheetItem } from '../../types';
 
 const makeOrder = (waybill: string, overrides: Partial<OrderItem> = {}): OrderItem => ({
@@ -273,6 +277,156 @@ describe('Settlement commission rules (local calc)', () => {
       {}
     );
     expect(list.map(o => o.id)).toEqual(['a']);
+  });
+
+  it('override صفري صريح يبقى صفرا (تكافؤ مع السيرفر)', () => {
+    expect(companyCommissionOfOrder({ companyCommission: 0, companyId: 'c1' }, companies)).toBe(0);
+    expect(companyCommissionOfOrder({ companyCommission: 55, companyId: 'c1' }, companies)).toBe(55);
+    expect(companyCommissionOfOrder({ companyCommission: undefined, companyId: 'c1' }, companies)).toBe(40);
+  });
+
+  it('الشحن فقط والاستبدال: عمولة كاملة على المحصل الفعلي', () => {
+    const [b] = computeCompanyBlocks(
+      [
+        base({ id: 'a', waybill: 'A', subStatus: 'SHIPPING_ONLY', codAmount: 750, collectedAmount: 60 }),
+        base({ id: 'b', waybill: 'B', subStatus: 'EXCHANGE', codAmount: 300, collectedAmount: 0 }),
+      ],
+      companies,
+      couriers
+    );
+    expect(b.ordersCount).toBe(2);
+    expect(b.collectedTotal).toBe(60);
+    expect(b.companyCommissionTotal).toBe(80);
+    expect(b.courierPayoutsTotal).toBe(60);
+    expect(b.companyDue).toBe(-20);
+    expect(b.officeNet).toBe(20);
+  });
+
+  it('المحصل منفصل عن قيمة الأوردر (جزئي 200 من 500)', () => {
+    const [b] = computeCompanyBlocks(
+      [base({ id: 'a', waybill: 'A', subStatus: 'PARTIAL', codAmount: 500, collectedAmount: 200 })],
+      companies,
+      couriers
+    );
+    expect(b.collectedTotal).toBe(200);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.companyDue).toBe(160);
+    expect(b.officeNet).toBe(10);
+  });
+
+  it('تكافؤ سيرفر/محلي: نفس البيانات تعطي نفس المجاميع', () => {
+    // نفس الأرقام المثبتة في اختبارات السيرفر (SHIPPING_ONLY 60/750 + EXCHANGE 0/300)
+    const [b] = computeCompanyBlocks(
+      [
+        base({
+          id: 'a',
+          waybill: 'A',
+          companyId: 'c1',
+          subStatus: 'SHIPPING_ONLY',
+          codAmount: 750,
+          collectedAmount: 60,
+        }),
+        base({
+          id: 'b',
+          waybill: 'B',
+          companyId: 'c1',
+          subStatus: 'EXCHANGE',
+          codAmount: 300,
+          collectedAmount: 0,
+        }),
+      ],
+      [{ id: 'c1', name: 'HCo', commission: 25, createdAt: 'x' }],
+      [{ id: 'k1', name: 'مندوب', phone: '0', zone: 'ز', commission: 10 }]
+    );
+    expect(b.ordersCount).toBe(2);
+    expect(b.collectedTotal).toBe(60);
+    expect(b.companyCommissionTotal).toBe(50);
+    expect(b.courierPayoutsTotal).toBe(20);
+    expect(b.companyDue).toBe(10);
+    expect(b.officeNet).toBe(30);
+  });
+});
+
+describe('Follow entry titles (audit fix)', () => {
+  const daysAgo = (d: number): string => new Date(Date.now() - d * 24 * 60 * 60 * 1000).toISOString();
+
+  it('يقبل عناوين الدخول الفعلي فقط', () => {
+    expect(isFollowEntryTitle('متابعة (FOLLOW)')).toBe(true);
+    expect(isFollowEntryTitle('تحديث الحالة إلى FOLLOW')).toBe(true);
+    expect(isFollowEntryTitle('تحديث من شيت 5 (FOLLOW)')).toBe(true);
+  });
+
+  it('يرفض الملاحظات اليدوية التي تبدأ بمتابعة', () => {
+    expect(isFollowEntryTitle('متابعة هاتفية مع العميل')).toBe(false);
+    expect(isFollowEntryTitle('متابعة')).toBe(false);
+    expect(isFollowEntryTitle('استلام الشحنة بالفرع')).toBe(false);
+    expect(isFollowEntryTitle('نقل من شيت 1 إلى شيت 2')).toBe(false);
+  });
+
+  it('ملاحظة يدوية حديثة لا تعيد ضبط مؤقت متابعة قديمة', () => {
+    expect(
+      isFollowOverdue({
+        status: 'FOLLOW',
+        timeline: [
+          { title: 'متابعة (FOLLOW)', time: daysAgo(4) },
+          { title: 'متابعة هاتفية مع العميل', time: daysAgo(1) },
+        ],
+      })
+    ).toBe(true);
+  });
+
+  it('الخروج من FOLLOW ثم العودة يستخدم أحدث دخول فعلي', () => {
+    expect(
+      isFollowOverdue({
+        status: 'FOLLOW',
+        timeline: [
+          { title: 'متابعة (FOLLOW)', time: daysAgo(10) },
+          { title: 'ضرب على المندوب (أحمد)', time: daysAgo(5) },
+          { title: 'تحديث الحالة إلى FOLLOW', time: daysAgo(1) },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      getFollowStart({
+        timeline: [
+          { title: 'متابعة (FOLLOW)', time: daysAgo(10) },
+          { title: 'تحديث الحالة إلى FOLLOW', time: daysAgo(5) },
+        ],
+      })!.getTime()
+    ).toBeLessThan(Date.now() - 4 * 24 * 60 * 60 * 1000);
+  });
+});
+
+describe('applicableReturnReasons parity', () => {
+  it('يطابق قواعد السيرفر لكل الحالات', () => {
+    expect(applicableReturnReasons({ status: 'CR' })).toEqual(['CR']);
+    expect(applicableReturnReasons({ status: 'CANCELLED' })).toEqual(['CANCEL_SHIPMENT']);
+    expect(applicableReturnReasons({ status: 'OK', subStatus: 'FULL' })).toEqual([]);
+    expect(applicableReturnReasons({ status: 'OK', subStatus: null })).toEqual([]);
+    expect(applicableReturnReasons({ status: 'OK', subStatus: 'PARTIAL' })).toEqual(['PARTIAL']);
+    expect(applicableReturnReasons({ status: 'OK', subStatus: 'SHIPPING_ONLY' })).toEqual(['SHIPPING_ONLY']);
+    expect(applicableReturnReasons({ status: 'OK', subStatus: 'EXCHANGE' })).toEqual(['EXCHANGE']);
+    expect(applicableReturnReasons({ status: 'COLLECTED', subStatus: 'PARTIAL' })).toEqual(['PARTIAL']);
+    expect(applicableReturnReasons({ status: 'BL' })).toEqual([]);
+    expect(applicableReturnReasons({ status: 'OD' })).toEqual([]);
+  });
+});
+
+describe('findLocalDuplicateSettlement', () => {
+  const rec = (sheetNumber: string, companyId?: string | null, companyName = 'Magix') =>
+    ({ sheetNumber, companyId: companyId ?? null, companyName }) as Record<string, unknown>;
+
+  it('يكتشف التكرار لنفس الشيت والشركة', () => {
+    const records = [rec('5', 'c1')];
+    expect(findLocalDuplicateSettlement(records, ['5'], 'c1', 'Magix')).not.toBeNull();
+    expect(findLocalDuplicateSettlement(records, ['6'], 'c1', 'Magix')).toBeNull();
+    expect(findLocalDuplicateSettlement(records, ['5'], 'c2', 'Magix')).toBeNull();
+  });
+
+  it('يطابق بالاسم عند غياب companyId', () => {
+    const records = [rec('5', null, 'NoId Co')];
+    expect(findLocalDuplicateSettlement(records, ['5'], undefined, 'NoId Co')).not.toBeNull();
+    expect(findLocalDuplicateSettlement(records, ['5'], undefined, 'Other Co')).toBeNull();
   });
 });
 

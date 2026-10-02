@@ -123,14 +123,6 @@ export const OrderDetailsPage: React.FC<OrderDetailsPageProps> = ({ orderId, ord
               <strong>الشيت:</strong> رقم {order.sheetNumber}
             </div>
           )}
-          {order.reverseWaybill && (
-            <div>
-              <strong>البوليصة العكسية:</strong>{' '}
-              <span className="font-mono font-bold text-zinc-800 bg-zinc-100 px-1.5 py-0.5 rounded">
-                {order.reverseWaybill}
-              </span>
-            </div>
-          )}
           {order.partialDetails && (
             <div className="text-zinc-600">
               <strong>تفاصيل الإرجاع:</strong> {order.partialDetails}

@@ -183,17 +183,17 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
             finalCollected = bulkAction.amount > 0 ? bulkAction.amount : 0;
             actionTitle = 'تسليم جزئي';
             partialDetails = `استلام جزء وارتجاع الجزء المتبقي — المحصل ${finalCollected} ج.م`;
-            notes = `استلام مبلغ تجزئة (${finalCollected} ج.م) وإنشاء بوليصة عكسية`;
+            notes = `استلام مبلغ تجزئة (${finalCollected} ج.م) — الجزء المرتجع يعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'SHIPPING_ONLY') {
             finalCollected = bulkAction.amount > 0 ? bulkAction.amount : 0;
             actionTitle = 'تحصيل مصاريف الشحن فقط';
             partialDetails = 'رفض العميل استلام الطرد ودفع مصاريف الشحن فقط';
-            notes = `تحصيل الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تم إنشاء بوليصة عكسية`;
+            notes = `تحصيل الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'EXCHANGE') {
             finalCollected = bulkAction.amount >= 0 ? bulkAction.amount : 0;
             actionTitle = 'استبدال طرد';
             partialDetails = `استبدال طرد — المحصل ${finalCollected} ج.م`;
-            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} وإنشاء بوليصة عكسية`;
+            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} — يعالج عبر معاملة إرجاع منفصلة`;
           }
         } else if (bulkAction.mainAction === 'CR') {
           newStatus = 'CR';

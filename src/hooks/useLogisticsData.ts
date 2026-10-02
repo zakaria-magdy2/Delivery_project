@@ -18,7 +18,8 @@ import {
   saveZones,
   saveSettlements,
   saveReturnTransactions,
-  isFollowOverdue,
+  applicableReturnReasons,
+  findLocalDuplicateSettlement,
   upsertSheets,
   bulkImportOrders,
   getCurrentUser,
@@ -278,15 +279,8 @@ export const useLogisticsData = () => {
     const out: Array<{ order: OrderItem; reasons: ReturnReason[]; followOverdue: boolean }> = [];
     for (const o of seen.values()) {
       if (o.status === 'RETURNED_TO_SENDER') continue;
-      let reasons: ReturnReason[] = [];
-      if (o.status === 'CR') reasons = ['CR'];
-      else if (o.status === 'CANCELLED') reasons = ['CANCEL_SHIPMENT'];
-      else if (
-        (o.status === 'OK' || o.status === 'COLLECTED') &&
-        (o.subStatus === 'PARTIAL' || o.subStatus === 'SHIPPING_ONLY' || o.subStatus === 'EXCHANGE')
-      )
-        reasons = [o.subStatus];
-      else if (o.status === 'FOLLOW' && isFollowOverdue(o)) reasons = ['FOLLOW_OVER_3_DAYS'];
+      // نفس قواعد السيرفر حرفيا عبر المساعد المشترك
+      const reasons = applicableReturnReasons(o) as ReturnReason[];
       if (reasons.length === 0) continue;
       out.push({ order: o, reasons, followOverdue: reasons.includes('FOLLOW_OVER_3_DAYS') });
     }
@@ -403,6 +397,11 @@ export const useLogisticsData = () => {
       for (const oid of orderIds) {
         const o = pool.find(x => x.id === oid);
         if (!o) throw new Error('الأوردر غير موجود');
+        // نفس تحقق السيرفر: السبب يجب أن ينطبق على حالة الأوردر الحالية
+        const allowed = applicableReturnReasons(o) as string[];
+        if (!allowed.includes(reason)) {
+          throw new Error(`البوليصة [${o.waybill}] غير مؤهلة للإرجاع بهذا السبب في حالتها الحالية`);
+        }
         if (existing.some(r => r.orderId === oid && r.status === 'Pending')) {
           throw new Error(`البوليصة [${o.waybill}] لها معاملة إرجاع نشطة بالفعل`);
         }
@@ -636,6 +635,14 @@ export const useLogisticsData = () => {
       const blocks = computeCompanyBlocks(pool, companies, couriers);
       const timeStr = formatArabicDateTime();
       const existing = loadSettlements();
+      // منع التكرار المحلي لنفس (شيت + شركة) — يطابق سلوك السيرفر
+      for (const b of blocks) {
+        const dup = findLocalDuplicateSettlement(existing, b.sheetNumbers, b.companyId, b.companyName);
+        if (dup) {
+          playBeep('error');
+          throw new Error('تم تقفيل هذه الشركة لهذا الشيت من قبل — لا يمكن التقفيل مرتين');
+        }
+      }
       const newRecords: SettlementRecord[] = blocks.flatMap(b =>
         b.sheetNumbers.map((sn, i) => {
           const inSheet = pool.filter(o => o.sheetNumber === sn && b.orderIds.includes(o.id));
@@ -948,6 +955,15 @@ export const useLogisticsData = () => {
       if (settledSelected.length > 0) {
         throw new Error(
           `لا يمكن نقل أوردرات متقفل حسابها: ${settledSelected.map(o => o.waybill).join('، ')}`
+        );
+      }
+      // النقل قبل التسليم فقط — المسلّم لا يُنقل لمندوب آخر (مطابق للسيرفر)
+      const nonTransferable = orders.filter(
+        o => orderIds.includes(o.id) && !['BL', 'OD', 'POSTPONED', 'FOLLOW'].includes(o.status)
+      );
+      if (nonTransferable.length > 0) {
+        throw new Error(
+          `لا يمكن نقل أوردرات منتهية/مسلمة: ${nonTransferable.map(o => `[${o.waybill}:${o.status}]`).join('، ')} — النقل متاح فقط للحالات قبل التسليم`
         );
       }
 

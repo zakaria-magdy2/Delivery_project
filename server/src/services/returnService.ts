@@ -18,16 +18,29 @@ const FOLLOW_OVERDUE_MS = 3 * 24 * 60 * 60 * 1000;
 
 type OrderWithTimeline = Prisma.OrderGetPayload<{ include: { timeline: true } }>;
 
-// بداية فترة المتابعة الحالية = أحدث حدث يدل على دخول FOLLOW
-// لا تحسب من الإنشاء أو الشيت أو التعيين — من حدث المتابعة نفسه فقط
+// بداية فترة المتابعة الحالية = أحدث حدث دخول فعلي إلى FOLLOW.
+// عناوين الدخول المعتمدة فقط:
+// - «تحديث الحالة إلى FOLLOW» (حدث تغير الحالة في السيرفر)
+// - «متابعة (FOLLOW)» (إجراء المتابعة في الواجهة)
+// - «تحديث من شيت X (FOLLOW)» (التحديث الجماعي من الشيت)
+// أي ملاحظة يدوية أخرى تبدأ بـ«متابعة» لا تعيد ضبط المؤقت.
+// لا تحسب من الإنشاء أو الشيت أو التعيين إطلاقا.
+export function isFollowEntryTitle(title: string): boolean {
+  const t = (title || '').trim();
+  if (!t.includes('FOLLOW')) return false;
+  if (t === 'متابعة (FOLLOW)') return true;
+  if (t.includes('تحديث الحالة إلى FOLLOW')) return true;
+  if (/تحديث من شيت .+\(FOLLOW\)/.test(t)) return true;
+  return false;
+}
+
 export function getFollowStart(order: {
   timeline?: Array<{ title: string; time: Date | string }> | null;
 }): Date | null {
   const events = order.timeline || [];
   let latest: Date | null = null;
   for (const e of events) {
-    const title = e.title || '';
-    if (!title.includes('FOLLOW') && !title.startsWith('متابعة')) continue;
+    if (!isFollowEntryTitle(e.title || '')) continue;
     const t = e.time instanceof Date ? e.time : new Date(e.time);
     if (isNaN(t.getTime())) continue;
     if (!latest || t > latest) latest = t;
@@ -264,7 +277,9 @@ export class ReturnService {
   }): Promise<Record<string, unknown>[]> {
     const rows = await prisma.returnTransaction.findMany({
       where: {
-        ...(filter.status ? { status: filter.status } : {}),
+        // reason/status أعمدة enum على مستوى القاعدة — القيم القادمة من الاستعلام تُمرر كما هي
+        // وPostgres يرفض أي قيمة خارج المجموعة المسموحة
+        ...(filter.status ? { status: filter.status as ReturnStatus } : {}),
         ...(filter.companyId ? { companyId: filter.companyId } : {}),
         ...(filter.orderId ? { orderId: filter.orderId } : {}),
       },

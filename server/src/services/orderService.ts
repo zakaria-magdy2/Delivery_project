@@ -1,6 +1,52 @@
 import { prisma } from '../config/database';
 import { Prisma, OrderStatus } from '@prisma/client';
 import { logger } from '../config/logger';
+import { ValidationError, AppError } from '../utils/errors';
+
+// الحقول المالية والتعريفية المحمية بعد التقفيل — لا يجوز تعديلها لأوردر يحمل settlementId.
+// المسموح فقط: بيانات وصفية غير مؤثرة ماليا (notes, description, ...).
+const SETTLED_PROTECTED_FIELDS = new Set([
+  'status',
+  'subStatus',
+  'collectedAmount',
+  'codAmount',
+  'courierId',
+  'courierName',
+  'sheetNumber',
+  'companyId',
+  'companyName',
+  'companyCommission',
+  'courierCommission',
+  'shippingDate',
+  'deliveredAt',
+  'returnedAt',
+  'returnedDate',
+  'returnedBy',
+  'previousStatus',
+  'settlementId',
+  'partialDetails',
+]);
+
+// COLLECTED لا تُكتب إلا عبر مسار التقفيل المالي — أي كتابة مباشرة مرفوضة دائما
+function assertNoDirectCollected(data: Record<string, unknown>): void {
+  const status = (data as { status?: unknown }).status;
+  const statusValue =
+    status !== null && typeof status === 'object' && 'set' in (status as Record<string, unknown>)
+      ? (status as Record<string, unknown>).set
+      : status;
+  if (statusValue === 'COLLECTED') {
+    throw new ValidationError('لا يمكن تعيين حالة COLLECTED يدويا — التوريد يتم فقط عبر تقفيل حساب الشركة');
+  }
+}
+
+function assertSettledEditable(data: Record<string, unknown>, waybill: string): void {
+  const blocked = Object.keys(data).filter(k => SETTLED_PROTECTED_FIELDS.has(k));
+  if (blocked.length > 0) {
+    throw new ValidationError(
+      `لا يمكن تعديل بوليصة [${waybill}] بعد تقفيل حسابها — الحقول المحمية: ${blocked.join('، ')}`
+    );
+  }
+}
 
 export interface OrderFilters {
   query?: string;
@@ -232,12 +278,22 @@ export class OrderService {
           orderData.sheetNumber = undefined;
         }
 
+        // COLLECTED لا تُكتب إلا عبر التقفيل المالي — تُجرد من أي استيراد
+        if ((orderData as Record<string, unknown>).status === 'COLLECTED') {
+          delete (orderData as Record<string, unknown>).status;
+        }
+
         // Upsert order individually to prevent transaction abort cascades
         const existing = await prisma.order.findUnique({
           where: { waybill },
         });
 
         if (existing) {
+          // الأوردر المتقفل حسابه محمي من الاستيراد — يُتخطى مع تسجيل سبب واضح
+          if (existing.settlementId) {
+            results.errors.push(`تم تخطي ${waybill} — متقفل حسابها ولا تقبل التعديل بالاستيراد`);
+            continue;
+          }
           const updated = await prisma.order.update({
             where: { waybill },
             data: orderData,
@@ -302,7 +358,11 @@ export class OrderService {
   }
 
   async update(id: string, data: Prisma.OrderUpdateInput, actorName?: string) {
+    assertNoDirectCollected(data as Record<string, unknown>);
     const existing = await prisma.order.findUnique({ where: { id } });
+    if (existing?.settlementId) {
+      assertSettledEditable(data as Record<string, unknown>, existing.waybill);
+    }
     const order = await prisma.order.update({
       where: { id },
       data,
@@ -331,6 +391,19 @@ export class OrderService {
   }
 
   async bulkUpdate(orderIds: string[], data: Prisma.OrderUpdateInput, actorName?: string) {
+    assertNoDirectCollected(data as Record<string, unknown>);
+    const needsGuard = Object.keys(data).some(k => SETTLED_PROTECTED_FIELDS.has(k));
+    if (needsGuard && orderIds.length > 0) {
+      const settled = await prisma.order.findFirst({
+        where: { id: { in: orderIds }, settlementId: { not: null } },
+        select: { waybill: true },
+      });
+      if (settled) {
+        throw new ValidationError(
+          `لا يمكن تعديل بوليصة [${settled.waybill}] بعد تقفيل حسابها — استبعد الأوردرات المتقفلة أولا`
+        );
+      }
+    }
     const result = await prisma.order.updateMany({
       where: { id: { in: orderIds } },
       data,
@@ -358,6 +431,20 @@ export class OrderService {
   }
 
   async delete(id: string) {
+    const existing = await prisma.order.findUnique({ where: { id }, select: { waybill: true, settlementId: true } });
+    if (!existing) {
+      throw new AppError('الأوردر غير موجود', 404, 'NOT_FOUND');
+    }
+    if (existing.settlementId) {
+      throw new ValidationError(`لا يمكن حذف بوليصة [${existing.waybill}] بعد تقفيل حسابها — السجل المالي محفوظ دائما`);
+    }
+    const activeReturn = await prisma.returnTransaction.findFirst({
+      where: { orderId: id, status: 'Pending' },
+      select: { id: true },
+    });
+    if (activeReturn) {
+      throw new ValidationError(`لا يمكن حذف بوليصة [${existing.waybill}] — لها معاملة إرجاع نشطة`);
+    }
     return prisma.order.delete({ where: { id } });
   }
 

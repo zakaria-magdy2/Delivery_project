@@ -189,7 +189,11 @@ export function companyCommissionOfOrder(
   o: Pick<OrderItem, 'companyCommission' | 'companyId'>,
   companies: CompanyItem[]
 ): number {
-  return Number(o.companyCommission) || companies.find(c => c.id === o.companyId)?.commission || 0;
+  // nullish فقط — override صريح بصفر يبقى صفرا (مطابق لسلوك السيرفر)
+  if (o.companyCommission !== null && o.companyCommission !== undefined) {
+    return Number(o.companyCommission);
+  }
+  return companies.find(c => c.id === o.companyId)?.commission ?? 0;
 }
 
 export function courierPayoutOfOrder(

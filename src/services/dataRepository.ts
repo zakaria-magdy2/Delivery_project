@@ -155,14 +155,27 @@ export const saveReturnTransactions = (records: LocalReturnTransaction[]): void 
 // بداية فترة المتابعة الحالية من الرحلة — لا تحسب من الإنشاء أو الشيت
 export const FOLLOW_OVERDUE_MS = 3 * 24 * 60 * 60 * 1000;
 
+// عناوين الدخول الفعلي إلى FOLLOW فقط:
+// - «متابعة (FOLLOW)»: يكتبها إجراء المتابعة في الواجهة عند قلب الحالة
+// - «تحديث الحالة إلى FOLLOW»: يكتبه السيرفر عند تغير الحالة
+// - «تحديث من شيت X (FOLLOW)»: يكتبه التحديث الجماعي من الشيت
+// أي ملاحظة يدوية أخرى تبدأ بـ«متابعة» (متابعة هاتفية...) لا تعيد ضبط المؤقت
+export const isFollowEntryTitle = (title: string): boolean => {
+  const t = (title || '').trim();
+  if (!t.includes('FOLLOW')) return false;
+  if (t === 'متابعة (FOLLOW)') return true;
+  if (t.includes('تحديث الحالة إلى FOLLOW')) return true;
+  if (/تحديث من شيت .+\(FOLLOW\)/.test(t)) return true;
+  return false;
+};
+
 export const getFollowStart = (order: {
   timeline?: Array<{ title?: string; time?: string }> | null;
 }): Date | null => {
   const events = order.timeline || [];
   let latest: Date | null = null;
   for (const e of events) {
-    const title = e.title || '';
-    if (!title.includes('FOLLOW') && !title.startsWith('متابعة')) continue;
+    if (!isFollowEntryTitle(e.title || '')) continue;
     if (!e.time) continue;
     const t = new Date(e.time);
     if (isNaN(t.getTime())) continue;
@@ -179,6 +192,46 @@ export const isFollowOverdue = (
   const start = getFollowStart(order);
   if (!start) return false;
   return now.getTime() - start.getTime() > FOLLOW_OVERDUE_MS;
+};
+
+export type LocalReturnReason =
+  'FOLLOW_OVER_3_DAYS' | 'SHIPPING_ONLY' | 'PARTIAL' | 'EXCHANGE' | 'CR' | 'CANCEL_SHIPMENT';
+
+// الأسباب المنطبقة على الأوردر — نفس قواعد السيرفر حرفيا (فارغة تعني غير مؤهل)
+export const applicableReturnReasons = (order: {
+  status: string;
+  subStatus?: string | null;
+  timeline?: Array<{ title?: string; time?: string }> | null;
+}): LocalReturnReason[] => {
+  if (order.status === 'CR') return ['CR'];
+  if (order.status === 'CANCELLED') return ['CANCEL_SHIPMENT'];
+  if (order.status === 'OK' || order.status === 'COLLECTED') {
+    if (order.subStatus === 'PARTIAL') return ['PARTIAL'];
+    if (order.subStatus === 'SHIPPING_ONLY') return ['SHIPPING_ONLY'];
+    if (order.subStatus === 'EXCHANGE') return ['EXCHANGE'];
+    return [];
+  }
+  if (order.status === 'FOLLOW' && isFollowOverdue(order)) return ['FOLLOW_OVER_3_DAYS'];
+  return [];
+};
+
+// فحص التكرار المحلي: سجل سابق لنفس (شيت + شركة) — يطابق فحص السيرفر
+export const findLocalDuplicateSettlement = (
+  records: Record<string, unknown>[],
+  sheetNumbers: string[],
+  companyId?: string | null,
+  companyName?: string
+): Record<string, unknown> | null => {
+  for (const sn of sheetNumbers) {
+    const dup = records.find(
+      r =>
+        String(r.sheetNumber || '') === sn &&
+        (companyId ? String(r.companyId || '') === companyId : !r.companyId) &&
+        (companyName ? String(r.companyName || '') === companyName : true)
+    );
+    if (dup) return dup;
+  }
+  return null;
 };
 
 // ===================== سجلات التقفيل المحلية =====================

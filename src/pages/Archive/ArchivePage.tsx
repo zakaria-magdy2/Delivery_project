@@ -55,7 +55,6 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
       if (sanitizedQuery) {
         if (
           !o.waybill.toLowerCase().includes(sanitizedQuery) &&
-          !(o.reverseWaybill || '').toLowerCase().includes(sanitizedQuery) &&
           !o.customerName.toLowerCase().includes(sanitizedQuery) &&
           !o.phone.includes(sanitizedQuery) &&
           !(o.senderName || '').toLowerCase().includes(sanitizedQuery) &&
@@ -140,7 +139,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
           autoFocus
           value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)}
-          placeholder="ابحث في الأرشيف برقم البوليصة أو البوليصة العكسية أو اسم العميل أو الهاتف..."
+          placeholder="ابحث في الأرشيف برقم البوليصة أو اسم العميل أو الهاتف..."
           className="flex-1 min-w-[250px] bg-[#fbfbfa] border border-zinc-300 text-zinc-900 px-4 py-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-zinc-600"
         />
 
@@ -265,11 +264,6 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
                         >
                           {o.waybill}
                         </button>
-                        {o.reverseWaybill && (
-                          <span className="block text-[10px] text-zinc-400 font-mono">
-                            عكسية: {o.reverseWaybill}
-                          </span>
-                        )}
                       </td>
                       <td className="p-3 font-bold">
                         <span

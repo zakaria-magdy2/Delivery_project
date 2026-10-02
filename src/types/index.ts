@@ -55,7 +55,6 @@ export interface OrderItem {
   postponedUntil?: string;
   previousStatus?: string;
   returnedDate?: string;
-  reverseWaybill?: string; // البوليصة العكسية عند التسليم الجزئي / الشحن فقط
   partialDetails?: string; // تفاصيل الجزء المرتجع في حالة التجزئة
   deliveredAt?: string; // تاريخ ووقت التسليم
   returnedToCompany?: boolean; // هل تم تسليم الطرد المرتجع للشركة الراسلة؟

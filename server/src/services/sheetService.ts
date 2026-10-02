@@ -100,12 +100,33 @@ export class SheetService {
     });
   }
 
+  // الأوردرات المتقفلة لا يعاد تعيينها لشيت/مندوب آخر من أي مسار
+  private async assertNoSettledOrders(
+    tx: Prisma.TransactionClient,
+    idsToUpdate: string[]
+  ): Promise<void> {
+    if (idsToUpdate.length === 0) return;
+    const settled = await tx.order.findFirst({
+      where: {
+        OR: [{ id: { in: idsToUpdate } }, { waybill: { in: idsToUpdate } }],
+        settlementId: { not: null },
+      },
+      select: { waybill: true },
+    });
+    if (settled) {
+      throw new ValidationError(
+        `لا يمكن إسناد بوليصة [${settled.waybill}] لشيت آخر بعد تقفيل حسابها`
+      );
+    }
+  }
+
   async create(data: Prisma.SheetCreateInput, orderIds?: string[], userName?: string) {
     return prisma.$transaction(async (tx) => {
       const sheet = await tx.sheet.create({ data });
       const idsToUpdate: string[] = orderIds && orderIds.length > 0
         ? orderIds
         : JSON.parse(sheet.orderIdsJson || '[]');
+      await this.assertNoSettledOrders(tx, idsToUpdate);
       if (idsToUpdate.length > 0) {
         await tx.order.updateMany({
           where: {
@@ -147,6 +168,7 @@ export class SheetService {
       const idsToUpdate: string[] = orderIds && orderIds.length > 0
         ? orderIds
         : JSON.parse(sheet.orderIdsJson || '[]');
+      await this.assertNoSettledOrders(tx, idsToUpdate);
       if (idsToUpdate.length > 0) {
         await tx.order.updateMany({
           where: {
@@ -183,9 +205,10 @@ export class SheetService {
       const sheet = await tx.sheet.findUnique({ where: { id } });
       if (!sheet) throw new Error('الشيت غير موجود');
 
-      // Unlink orders before deleting sheet — preserve courier info
+      // Unlink orders before deleting sheet — preserve courier info.
+      // الأوردرات المتقفلة تحتفظ برقم شيتها دائما (مرجع السجل المالي) ولا تُفك
       await tx.order.updateMany({
-        where: { sheetNumber: sheet.sheetNumber },
+        where: { sheetNumber: sheet.sheetNumber, settlementId: null },
         data: { sheetNumber: null },
       });
 
@@ -273,6 +296,17 @@ export class SheetService {
       if (settled.length > 0) {
         throw new ValidationError(
           `لا يمكن نقل أوردرات متقفل حسابها: ${settled.map(o => o.waybill).join('، ')}`
+        );
+      }
+
+      // النقل قبل التسليم فقط — المسلّم (OK) لا يُنقل لمندوب آخر ولا يُصفّر لـOD
+      const delivered = await tx.order.findMany({
+        where: { id: { in: validOrderIds }, status: { notIn: ['BL', 'OD', 'POSTPONED', 'FOLLOW'] } },
+        select: { waybill: true, status: true },
+      });
+      if (delivered.length > 0) {
+        throw new ValidationError(
+          `لا يمكن نقل أوردرات منتهية/مسلمة: ${delivered.map(o => `[${o.waybill}:${o.status}]`).join('، ')} — النقل متاح فقط للحالات قبل التسليم`
         );
       }
 

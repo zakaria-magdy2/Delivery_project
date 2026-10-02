@@ -44,10 +44,15 @@ export class SettlementController {
       res.status(201).json({ success: true, ...result, message: 'تم تقفيل حساب الشركة بنجاح' });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'فشل التقفيل';
-      const already = message.includes('من قبل');
+      // سباق تقفيل متزامن: قيد القاعدة الفريد يرفض الثاني — يُترجم لنفس كود التكرار
+      const isUniqueViolation =
+        (err as { code?: string }).code === 'P2002' || message.includes('settlements_scope_key');
+      const already = message.includes('من قبل') || isUniqueViolation;
       res.status(already ? 409 : 400).json({
         success: false,
-        error: message,
+        error: isUniqueViolation && !message.includes('من قبل')
+          ? 'تم تقفيل هذه الشركة لهذا الشيت من قبل — لا يمكن التقفيل مرتين'
+          : message,
         code: already ? 'ALREADY_SETTLED' : 'SETTLEMENT_ERROR',
       });
     }

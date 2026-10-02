@@ -34,6 +34,23 @@ enum SubStatus {
   EXCHANGE
 }
 
+// أسباب الإرجاع — قيم محددة على مستوى القاعدة، لا نصوص حرة
+enum ReturnReason {
+  FOLLOW_OVER_3_DAYS
+  SHIPPING_ONLY
+  PARTIAL
+  EXCHANGE
+  CR
+  CANCEL_SHIPMENT
+}
+
+// حالات معاملة الإرجاع — قيم محددة على مستوى القاعدة
+enum ReturnStatus {
+  Pending
+  Returned
+  Cancelled
+}
+
 model AuditLog {
   id          String   @id @default(cuid())
   userId      String?
@@ -141,7 +158,6 @@ model Order {
   postponedUntil      DateTime?
   previousStatus      String?
   returnedDate        DateTime?
-  reverseWaybill      String?
   partialDetails      String?
   deliveredAt         DateTime?
   createdAt           DateTime     @default(now())
@@ -154,6 +170,7 @@ model Order {
   userId              String?
   settlementId        String?
   timeline            TimelineEvent[]
+  returns             ReturnTransaction[]
 
   @@index([status])
   @@index([companyId])
@@ -192,7 +209,8 @@ model Settlement {
   closedAt                DateTime @default(now())
   createdAt               DateTime @default(now())
 
-  @@unique([sheetNumber, companyId])
+  // النطاق المالي (شيت + شركة) فريد على مستوى القاعدة عبر فهرس NULL-safe
+  // في migration مخصص — UNIQUE(sheetNumber, companyId) وحده لا يمنع تكرار NULL في Postgres
   @@index([companyId])
   @@index([sheetNumber])
   @@index([closedAt])
@@ -270,7 +288,6 @@ model ArchiveOrder {
   returnedDate    DateTime?
   returnedAt      DateTime?
   returnedBy      String?
-  reverseWaybill  String?
   partialDetails  String?
   deliveredAt     DateTime?
   archivedAt      DateTime     @default(now())
@@ -311,23 +328,27 @@ model Setting {
 }
 
 model ReturnTransaction {
-  id            String    @id @default(cuid())
+  id            String       @id @default(cuid())
   orderId       String
   companyId     String?
   companyName   String
   sheetNumber   String?
   courierId     String?
   courierName   String?
-  reason        String
-  status        String    @default("Pending")
-  selectedAt    DateTime  @default(now())
-  createdAt     DateTime  @default(now())
+  reason        ReturnReason
+  status        ReturnStatus @default(Pending)
+  selectedAt    DateTime     @default(now())
+  createdAt     DateTime     @default(now())
   returnedAt    DateTime?
   cancelledAt   DateTime?
   createdBy     String?
   returnedBy    String?
   cancelledBy   String?
   notes         String?
+
+  // سياسة الحذف: RESTRICT — لا يمكن حذف أوردر عليه معاملات إرجاع من القاعدة نفسها.
+  // الحذف الممنوع للأوردرات ذات المعاملة النشطة يُفرض أيضا في طبقة الخدمة برسالة أوضح.
+  order         Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
   @@index([status])

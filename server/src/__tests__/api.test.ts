@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
+import type { Prisma } from '@prisma/client';
 import app from '../app';
 import { prisma } from '../config/database';
 import { config } from '../config';
@@ -1090,5 +1091,421 @@ describe('Rate Limiting', () => {
       .send({ name: 'testadmin', password: 'wrong' });
     expect(res.status).toBe(401);
     expect(res.headers['ratelimit-remaining']).toBeUndefined();
+  });
+});
+
+describe('Financial Hardening (audit fixes)', () => {
+  const tag = `HD${Date.now()}`;
+
+  const mkCompany = async (name: string, commission: number) =>
+    prisma.company.create({ data: { name: `${name}-${tag}`, commission } });
+
+  const mkCourier = async (name: string, commission: number) =>
+    prisma.courier.create({
+      data: { name: `${name}-${tag}`, phone: `01099${String(Math.floor(Math.random() * 900000) + 100000)}`, zone: 'Cairo', commission },
+    });
+
+  const mkSheet = async (sheetNumber: string, courierId: string, courierName: string, orderIds: string[] = []) =>
+    prisma.sheet.create({
+      data: {
+        sheetNumber: `${sheetNumber}-${tag}`,
+        courierId,
+        courierName,
+        date: new Date(),
+        zone: 'Cairo',
+        orderIdsJson: JSON.stringify(orderIds),
+      },
+    });
+
+  const mkOrder = async (waybill: string, data: Partial<Prisma.OrderUncheckedCreateInput>) =>
+    prisma.order.create({
+      data: {
+        waybill: `${waybill}-${tag}`,
+        customerName: 'HD Customer',
+        phone: '01012345678',
+        address: 'HD St',
+        zone: 'Cairo',
+        senderName: 'HD Sender',
+        packageType: 'Box',
+        codAmount: 500,
+        shippingDate: new Date(),
+        ...data,
+      } as Prisma.OrderUncheckedCreateInput,
+    });
+
+  it('SHIPPING_ONLY and EXCHANGE earn full fixed commission on actual collected', async () => {
+    const co = await mkCompany('HDCoS', 25);
+    const cu = await mkCourier('HDK', 10);
+    const o1 = await mkOrder('WB-HD-S', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'SHIPPING_ONLY', codAmount: 750, collectedAmount: 60,
+    });
+    const o2 = await mkOrder('WB-HD-E', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'EXCHANGE', codAmount: 300, collectedAmount: 0,
+    });
+
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: co.id });
+    expect(res.status).toBe(200);
+    const block = (res.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === co.name
+    );
+    expect(block).toBeDefined();
+    expect(block.ordersCount).toBe(2);
+    expect(block.collectedTotal).toBe(60);
+    expect(block.companyCommissionTotal).toBe(50);
+    expect(block.courierPayoutsTotal).toBe(20);
+    expect(block.companyDue).toBe(10);
+    expect(block.officeNet).toBe(30);
+
+    await prisma.order.deleteMany({ where: { id: { in: [o1.id, o2.id] } } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('CANCELLED earns zero commission server-side even with overrides', async () => {
+    const co = await mkCompany('HDCoC', 25);
+    const cu = await mkCourier('HDKC', 10);
+    const o = await mkOrder('WB-HD-C', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'CANCELLED', companyCommission: 99, courierCommission: 99, collectedAmount: 0,
+    });
+
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: co.id });
+    expect(res.status).toBe(200);
+    const ours = (res.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === co.name
+    );
+    expect(ours).toBeUndefined();
+
+    await prisma.order.delete({ where: { id: o.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('transfer A→B then close: B receives payout, A receives zero', async () => {
+    const co = await mkCompany('HDCoT', 25);
+    const cA = await mkCourier('HDKA', 10);
+    const cB = await mkCourier('HDKB', 20);
+    const s1 = await mkSheet('HD-TS1', cA.id, cA.name);
+    const s2 = await mkSheet('HD-TS2', cB.id, cB.name);
+    const o = await mkOrder('WB-HD-T', {
+      companyId: co.id, companyName: co.name, courierId: cA.id, courierName: cA.name,
+      status: 'OD', sheetNumber: s1.sheetNumber,
+    });
+    await prisma.sheet.update({
+      where: { id: s1.id },
+      data: { orderIdsJson: JSON.stringify([o.id]) },
+    });
+
+    const tr = await request(app)
+      .post('/api/sheets/transfer')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sourceSheetNumber: s1.sheetNumber, targetSheetNumber: s2.sheetNumber, orderIds: [o.id] });
+    expect(tr.status).toBe(200);
+
+    await prisma.order.update({
+      where: { id: o.id },
+      data: { status: 'OK', subStatus: 'FULL', collectedAmount: 500 },
+    });
+    const moved = await prisma.order.findUnique({ where: { id: o.id } });
+    expect(moved?.courierId).toBe(cB.id);
+
+    const prev = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s2.sheetNumber });
+    expect(prev.status).toBe(200);
+    const block = (prev.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === co.name
+    );
+    expect(block).toBeDefined();
+    expect(block.courierPayoutsTotal).toBe(20);
+    const shares = block.couriers as Array<{ courierName: string; payout: number }>;
+    expect(shares.some(s => s.courierName === cB.name && s.payout === 20)).toBe(true);
+    expect(shares.some(s => s.courierName === cA.name)).toBe(false);
+
+    await prisma.order.delete({ where: { id: o.id } });
+    await prisma.sheet.deleteMany({ where: { id: { in: [s1.id, s2.id] } } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.deleteMany({ where: { id: { in: [cA.id, cB.id] } } });
+  });
+
+  it('transfer of a delivered (OK) order is rejected', async () => {
+    const co = await mkCompany('HDCoTD', 25);
+    const cu = await mkCourier('HDKTD', 10);
+    const s1 = await mkSheet('HD-TD1', cu.id, cu.name);
+    const s2 = await mkSheet('HD-TD2', cu.id, cu.name);
+    const o = await mkOrder('WB-HD-TD', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 500, sheetNumber: s1.sheetNumber,
+    });
+    await prisma.sheet.update({
+      where: { id: s1.id },
+      data: { orderIdsJson: JSON.stringify([o.id]) },
+    });
+
+    const tr = await request(app)
+      .post('/api/sheets/transfer')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sourceSheetNumber: s1.sheetNumber, targetSheetNumber: s2.sheetNumber, orderIds: [o.id] });
+    expect(tr.status).toBe(400);
+
+    await prisma.order.delete({ where: { id: o.id } });
+    await prisma.sheet.deleteMany({ where: { id: { in: [s1.id, s2.id] } } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('collectedAmount stays separate from codAmount (partial 200 of 500)', async () => {
+    const co = await mkCompany('HDCoP', 25);
+    const cu = await mkCourier('HDKP', 10);
+    const o = await mkOrder('WB-HD-P', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'PARTIAL', codAmount: 500, collectedAmount: 200,
+    });
+
+    const res = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: co.id });
+    const block = (res.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === co.name
+    );
+    expect(block.collectedTotal).toBe(200);
+    expect(block.companyCommissionTotal).toBe(25);
+    expect(block.companyDue).toBe(175);
+    expect(block.officeNet).toBe(15);
+
+    await prisma.order.delete({ where: { id: o.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('courier rate change after settlement affects future previews only', async () => {
+    const co = await mkCompany('HDCoR', 25);
+    const cu = await mkCourier('HDKR', 10);
+    const s = await mkSheet('HD-RS', cu.id, cu.name);
+    const o1 = await mkOrder('WB-HD-R1', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 1000, sheetNumber: s.sheetNumber,
+    });
+
+    const close = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber, companyId: co.id });
+    expect(close.status).toBe(201);
+    const recordId = close.body.records[0].id as string;
+
+    await prisma.courier.update({ where: { id: cu.id }, data: { commission: 99 } });
+
+    const o2 = await mkOrder('WB-HD-R2', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 1000,
+    });
+    const prev = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ companyId: co.id });
+    const block = (prev.body.companies || []).find(
+      (c: { companyName: string }) => c.companyName === co.name
+    );
+    expect(block.courierPayoutsTotal).toBe(99);
+
+    const historic = await prisma.settlement.findUnique({ where: { id: recordId } });
+    expect(historic?.courierPayoutsTotal).toBe(10);
+    expect(historic?.companyCommissionTotal).toBe(25);
+
+    await prisma.order.deleteMany({ where: { id: { in: [o1.id, o2.id] } } });
+    await prisma.settlement.delete({ where: { id: recordId } });
+    await prisma.sheet.delete({ where: { id: s.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('settled orders are locked: no financial edits and no deletion', async () => {
+    const co = await mkCompany('HDCoL', 25);
+    const cu = await mkCourier('HDKL', 10);
+    const s = await mkSheet('HD-LS', cu.id, cu.name);
+    const created = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        waybill: `WB-HD-L-${tag}`,
+        companyName: co.name, companyId: co.id,
+        customerName: 'HD Customer', phone: '01012345678', address: 'HD St', zone: 'Cairo',
+        senderName: 'HD Sender', packageType: 'Box', codAmount: 500,
+        shippingDate: new Date().toISOString(),
+      });
+    expect(created.status).toBe(201);
+    const oid = created.body.data.id as string;
+    await prisma.order.update({
+      where: { id: oid },
+      data: { status: 'OK', subStatus: 'FULL', collectedAmount: 500, sheetNumber: s.sheetNumber },
+    });
+    const close = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber, companyId: co.id });
+    expect(close.status).toBe(201);
+
+    for (const body of [{ status: 'OD' }, { courierName: 'آخر' }, { collectedAmount: 1 }]) {
+      const r = await request(app)
+        .put(`/api/orders/${oid}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(body);
+      expect(r.status).toBe(400);
+    }
+    const notesOk = await request(app)
+      .put(`/api/orders/${oid}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ notes: 'ملاحظة وصفية مسموحة' });
+    expect(notesOk.status).toBe(200);
+
+    const bulk = await request(app)
+      .post('/api/orders/bulk-update')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [oid], mainAction: 'OD' });
+    expect(bulk.status).toBe(400);
+
+    const upsert = await request(app)
+      .post('/api/orders/bulk')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orders: [{ waybill: `WB-HD-L-${tag}`, status: 'CR' }] });
+    expect(upsert.status).toBe(200);
+    expect((upsert.body.errors || []).length).toBeGreaterThan(0);
+    const unchanged = await prisma.order.findUnique({ where: { id: oid } });
+    expect(unchanged?.status).toBe('COLLECTED');
+    expect(unchanged?.settlementId).not.toBeNull();
+
+    const del = await request(app)
+      .delete(`/api/orders/${oid}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(del.status).toBe(400);
+
+    const recId = close.body.records[0].id as string;
+    await prisma.settlement.delete({ where: { id: recId } });
+    await prisma.order.delete({ where: { id: oid } });
+    await prisma.sheet.delete({ where: { id: s.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('COLLECTED cannot be assigned manually on any write path', async () => {
+    const co = await mkCompany('HDCoM', 25);
+    const o = await mkOrder('WB-HD-M', { companyId: co.id, companyName: co.name, status: 'OK', subStatus: 'FULL', collectedAmount: 500 });
+
+    const single = await request(app)
+      .put(`/api/orders/${o.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'COLLECTED' });
+    expect(single.status).toBe(400);
+
+    const bulk = await request(app)
+      .post('/api/orders/bulk-update')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [o.id], mainAction: 'COLLECTED' });
+    expect(bulk.status).toBe(400);
+
+    const wb = `WB-HD-MI-${tag}`;
+    const upsert = await request(app)
+      .post('/api/orders/bulk')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        orders: [{
+          waybill: wb, companyName: co.name, customerName: 'c', phone: '010', address: 'a',
+          zone: 'Cairo', senderName: 's', packageType: 'Box', codAmount: 100,
+          shippingDate: new Date().toISOString(), status: 'COLLECTED',
+        }],
+      });
+    expect(upsert.status).toBe(200);
+    const smuggled = await prisma.order.findUnique({ where: { waybill: wb } });
+    expect(smuggled?.status).not.toBe('COLLECTED');
+
+    await prisma.order.deleteMany({ where: { id: { in: [o.id, smuggled!.id] } } });
+    await prisma.company.delete({ where: { id: co.id } });
+  });
+
+  it('concurrent close settles the same scope exactly once', async () => {
+    const co = await mkCompany('HDCoCC', 25);
+    const cu = await mkCourier('HDKCC', 10);
+    const s = await mkSheet('HD-CCS', cu.id, cu.name);
+    const o = await mkOrder('WB-HD-CC', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 400, sheetNumber: s.sheetNumber,
+    });
+
+    const payload = { sheetNumber: s.sheetNumber, companyId: co.id };
+    const [r1, r2] = await Promise.all([
+      request(app).post('/api/settlements/close').set('Authorization', `Bearer ${adminToken}`).send(payload),
+      request(app).post('/api/settlements/close').set('Authorization', `Bearer ${adminToken}`).send(payload),
+    ]);
+    const sorted = [r1.status, r2.status].sort();
+    expect(sorted).toEqual([201, 409]);
+    const loser = r1.status === 409 ? r1 : r2;
+    expect(loser.body.code).toBe('ALREADY_SETTLED');
+
+    const records = await prisma.settlement.findMany({
+      where: { sheetNumber: s.sheetNumber, companyId: co.id },
+    });
+    expect(records).toHaveLength(1);
+
+    await prisma.order.delete({ where: { id: o.id } });
+    await prisma.settlement.deleteMany({ where: { id: { in: records.map(r => r.id) } } });
+    await prisma.sheet.delete({ where: { id: s.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
+  it('return transaction DB integrity: enums enforced, FK enforced, no delete with active return', async () => {
+    // سبب غير صالح مرفوض على مستوى القاعدة
+    await expect(
+      prisma.returnTransaction.create({
+        data: { orderId: 'nope', companyName: 'x', reason: 'BOGUS' as unknown as never, status: 'Pending' as never },
+      })
+    ).rejects.toThrow();
+
+    // orderId غير موجود مرفوض بعلاقة FK
+    await expect(
+      prisma.returnTransaction.create({
+        data: { orderId: '00000000-0000-0000-0000-000000000000', companyName: 'x', reason: 'CR' as never, status: 'Pending' as never },
+      })
+    ).rejects.toThrow();
+
+    // حذف أوردر عليه معاملة نشطة مرفوض من الخدمة
+    const co = await mkCompany('HDCoRT', 25);
+    const created = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        waybill: `WB-HD-RT-${tag}`,
+        companyName: co.name, companyId: co.id,
+        customerName: 'HD Customer', phone: '01012345678', address: 'HD St', zone: 'Cairo',
+        senderName: 'HD Sender', packageType: 'Box', codAmount: 500,
+        shippingDate: new Date().toISOString(),
+      });
+    const oid = created.body.data.id as string;
+    await prisma.order.update({ where: { id: oid }, data: { status: 'CR' } });
+    const rc = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ orderIds: [oid], reason: 'CR' });
+    expect(rc.status).toBe(201);
+
+    const del = await request(app)
+      .delete(`/api/orders/${oid}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(del.status).toBe(400);
+
+    await prisma.returnTransaction.deleteMany({ where: { orderId: oid } });
+    await prisma.order.delete({ where: { id: oid } });
+    await prisma.company.delete({ where: { id: co.id } });
   });
 });
