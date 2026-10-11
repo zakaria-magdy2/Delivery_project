@@ -17,9 +17,16 @@ declare global {
   }
 }
 
-// Simple in-memory user cache (TTL: 60 seconds) to avoid DB hit on every request
-const userCache = new Map<string, { user: { id: string; name: string; email?: string; role: string }; expiresAt: number }>();
+// Simple in-memory user cache (TTL: 60 seconds) to avoid DB hit on every request.
+// tokenVersion is cached too so access tokens die immediately on password change/theft.
+type CachedUser = { id: string; name: string; email?: string; role: string; tokenVersion: number };
+const userCache = new Map<string, { user: CachedUser; expiresAt: number }>();
 const USER_CACHE_TTL = 60 * 1000; // 60 seconds
+
+/** Drop a cached user immediately (password change, refresh-theft, disable, role change). */
+export function invalidateUserCache(userId: string): void {
+  userCache.delete(userId);
+}
 
 // Prune expired entries every 5 minutes to prevent memory leak
 setInterval(() => {
@@ -37,7 +44,7 @@ const getCachedUser = async (id: string) => {
 
   const user = await prisma.user.findUnique({
     where: { id },
-    select: { id: true, name: true, email: true, role: true, isActive: true }
+    select: { id: true, name: true, email: true, role: true, isActive: true, tokenVersion: true }
   });
 
   if (!user || !user.isActive) {
@@ -45,11 +52,12 @@ const getCachedUser = async (id: string) => {
     return null;
   }
 
-  const userData = {
+  const userData: CachedUser = {
     id: user.id,
     name: user.name,
     email: user.email || undefined,
-    role: user.role
+    role: user.role,
+    tokenVersion: user.tokenVersion,
   };
 
   userCache.set(id, { user: userData, expiresAt: Date.now() + USER_CACHE_TTL });
@@ -73,6 +81,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
       email?: string;
       role: string;
       type?: string;
+      tokenVersion?: number;
     };
 
     // Reject refresh tokens used as access tokens
@@ -85,6 +94,12 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 
     if (!user) {
       throw new Error('المستخدم غير موجود أو غير نشط');
+    }
+
+    // Access tokens die on password change / refresh-theft: any version
+    // mismatch — or a token carrying no version at all — is rejected.
+    if (decoded.tokenVersion === undefined || decoded.tokenVersion !== user.tokenVersion) {
+      throw new Error('توكن غير صالح');
     }
 
     req.user = user;

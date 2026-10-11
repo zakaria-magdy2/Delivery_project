@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { config } from '../config';
 import { Prisma } from '@prisma/client';
 import { logger } from '../config/logger';
+import { invalidateUserCache } from '../middleware/auth';
 
 export interface AuthTokens {
   accessToken: string;
@@ -169,6 +170,7 @@ export class AuthService {
           where: { id: user.id },
           data: { tokenVersion: { increment: 1 } },
         });
+        invalidateUserCache(user.id);
         throw new Error('توكن غير صالح');
       }
     }
@@ -221,6 +223,9 @@ export class AuthService {
     }
 
     const updated = await prisma.user.update({ where: { id: userId }, data: updateData });
+    if (data.newPassword) {
+      invalidateUserCache(userId);
+    }
     const { passwordHash: _ph, ...userWithoutPassword } = updated;
     return userWithoutPassword;
   }

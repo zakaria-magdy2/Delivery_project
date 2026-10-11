@@ -61,14 +61,14 @@ beforeAll(async () => {
   });
   testUserId = user.id;
 
-  // Generate tokens
+  // Generate tokens (must carry tokenVersion — versionless tokens are rejected)
   adminToken = jwt.sign(
-    { id: admin.id, name: admin.name, role: 'admin' },
+    { id: admin.id, name: admin.name, role: 'admin', tokenVersion: 0 },
     config.jwtSecret,
     { expiresIn: '1h', algorithm: 'HS256' }
   );
   userToken = jwt.sign(
-    { id: user.id, name: user.name, role: 'user' },
+    { id: user.id, name: user.name, role: 'user', tokenVersion: 0 },
     config.jwtSecret,
     { expiresIn: '1h', algorithm: 'HS256' }
   );
@@ -162,9 +162,16 @@ describe('Auth Endpoints', () => {
   });
 
   it('POST /api/auth/refresh - reused refresh token is rejected', async () => {
+    // Dedicated user: theft detection bumps tokenVersion, which must not
+    // poison the shared adminToken used by the rest of the suite.
+    const uname = `theftuser${Date.now()}`;
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: uname, password: 'user12345' });
     const loginRes = await request(app)
       .post('/api/auth/login')
-      .send({ name: 'testadmin', password: 'admin123' });
+      .send({ name: uname, password: 'user12345' });
     const firstRefreshToken = loginRes.body.tokens.refreshToken;
 
     // First use rotates the token
@@ -179,6 +186,65 @@ describe('Auth Endpoints', () => {
       .send({ refreshToken: firstRefreshToken });
     expect(reuseRes.status).toBe(401);
     expect(reuseRes.body.success).toBe(false);
+  });
+
+  it('old access token returns 401 after password change', async () => {
+    const uname = `pwduser${Date.now()}`;
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: uname, password: 'user12345' });
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ name: uname, password: 'user12345' });
+    const oldAccess = loginRes.body.tokens.accessToken;
+
+    const changeRes = await request(app)
+      .put('/api/auth/me')
+      .set('Authorization', `Bearer ${oldAccess}`)
+      .send({ currentPassword: 'user12345', newPassword: 'newpass123' });
+    expect(changeRes.status).toBe(200);
+
+    // Old access token must die immediately (no 60s cache grace)
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${oldAccess}`);
+    expect(meRes.status).toBe(401);
+
+    // New password still works
+    const relogin = await request(app)
+      .post('/api/auth/login')
+      .send({ name: uname, password: 'newpass123' });
+    expect(relogin.status).toBe(200);
+  });
+
+  it('old access token returns 401 after refresh-token theft detection', async () => {
+    const uname = `theftuser2${Date.now()}`;
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: uname, password: 'user12345' });
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ name: uname, password: 'user12345' });
+    const firstRefresh = loginRes.body.tokens.refreshToken;
+
+    const rotated = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: firstRefresh });
+    expect(rotated.status).toBe(200);
+    const rotatedAccess = rotated.body.tokens.accessToken;
+
+    // Reuse = theft → whole family dies
+    const reuse = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken: firstRefresh });
+    expect(reuse.status).toBe(401);
+
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${rotatedAccess}`);
+    expect(meRes.status).toBe(401);
   });
 
   it('GET /api/auth/me - authenticated user', async () => {
