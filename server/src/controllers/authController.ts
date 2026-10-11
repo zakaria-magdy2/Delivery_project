@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { authService } from '../services/authService';
 import { schemas } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
-import { recordFailedLogin, clearFailedLogins } from '../middleware/loginProtection';
+import { recordFailedLogin, clearFailedLogins, getClientIp } from '../middleware/loginProtection';
 import { auditFromReq } from '../services/auditService';
 import { z } from 'zod';
 
@@ -27,13 +27,6 @@ const updateProfileSchema = z.object({
   currentPassword: z.string().optional(),
   newPassword: z.string().min(6).optional(),
 });
-
-function getClientIp(req: Request): string {
-  return (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
-    || req.headers['x-real-ip'] as string
-    || req.socket.remoteAddress
-    || 'unknown';
-}
 
 export class AuthController {
   register = asyncHandler(async (req: Request, res: Response) => {

@@ -1,10 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 
 // Trust proxy (for reverse proxies like nginx, Cloudflare)
-// Set to true or specific number of proxies
+// عدد القفزات الموثوقة من TRUST_PROXY_HOPS (الافتراضي 0 = لا ثقة بأي بروكسي).
+// القيمة 0 تعني أن req.ip يساوي عنوان الـ socket دائما ولا تُقرأ هيدرز التوجيه.
 export function trustProxy(req: Request, _res: Response, next: NextFunction) {
-  // Trust first proxy (common for Docker/k8s setups)
-  req.app.set('trust proxy', 1);
+  const raw = process.env.TRUST_PROXY_HOPS;
+  const parsed = raw === undefined || raw === '' ? 0 : Number.parseInt(raw, 10);
+  const hops = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+  req.app.set('trust proxy', hops);
   next();
 }
 

@@ -27,15 +27,29 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-function getClientIp(req: Request): string {
-  return (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
-    || req.headers['x-real-ip'] as string
-    || req.socket.remoteAddress
-    || 'unknown';
+/**
+ * عنوان العميل من الـ socket فقط — لا تُقرأ أي هيدرز هنا إطلاقا.
+ * الهيدرز (X-Forwarded-For وX-Real-IP) يكتبها العميل نفسه ولا تصلح مفتاح حظر.
+ * ملاحظة: req.ip يعكس إعداد trust proxy، وهو 0 افتراضيا (انظر TRUST_PROXY_HOPS).
+ */
+export function getClientIp(req: Request): string {
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+/** تطبيع اسم المستخدم لمفتاح الحظر فقط (لا يمس البحث في القاعدة — يبقى حساسا كما هو). */
+export function normalizeUsername(username: string): string {
+  return (username || '').trim().toLowerCase();
+}
+
+/** عناوين الحلقة المحلية بصيغها المختلفة — تُفحص من الـ socket الفعلي فقط. */
+export function isLoopbackSocketAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  const a = address.trim().toLowerCase();
+  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || a === 'localhost';
 }
 
 export function recordFailedLogin(ip: string, username: string): boolean {
-  const key = `login:${ip}:${username}`;
+  const key = `login:${ip}:${normalizeUsername(username)}`;
   const now = Date.now();
   const existing = failedAttempts.get(key);
 
@@ -70,11 +84,11 @@ export function recordFailedLogin(ip: string, username: string): boolean {
 }
 
 export function clearFailedLogins(ip: string, username: string): void {
-  failedAttempts.delete(`login:${ip}:${username}`);
+  failedAttempts.delete(`login:${ip}:${normalizeUsername(username)}`);
 }
 
 export function isLoginBlocked(ip: string, username: string): boolean {
-  const key = `login:${ip}:${username}`;
+  const key = `login:${ip}:${normalizeUsername(username)}`;
   const entry = failedAttempts.get(key);
   if (!entry) return false;
 
@@ -100,15 +114,17 @@ export function isLoginBlocked(ip: string, username: string): boolean {
 }
 
 export function loginBlockMiddleware(req: Request, res: Response, next: NextFunction) {
-  if (process.env.NODE_ENV !== 'production') {
+  // التخطي الكامل للتطوير والاختبار فقط — أي قيمة أخرى تعني التفعيل
+  if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') {
+    return next();
+  }
+
+  // استثناء الحلقة المحلية من الـ socket الفعلي فقط — الهيدرز لا تُقرأ هنا
+  if (isLoopbackSocketAddress(req.socket.remoteAddress)) {
     return next();
   }
 
   const ip = getClientIp(req);
-  if (ip === '127.0.0.1' || ip === '::1' || ip.includes('localhost')) {
-    return next();
-  }
-
   const username = (req.body as unknown as { name?: string } | undefined)?.name || 'unknown';
 
   if (isLoginBlocked(ip, username)) {
