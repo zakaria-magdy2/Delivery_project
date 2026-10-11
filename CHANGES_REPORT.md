@@ -1,6 +1,6 @@
 # CHANGES_REPORT.md — المراجعة الأمنية والمالية
 
-الفرع: `security-hardening` (6 commits منفصلة، commit لكل بند — انظر `git log master..HEAD`).
+الفرع: `security-hardening` (commit منفصل لكل بند — 6 للدفعة 1 و6 للدفعة 2 + التقرير — انظر `git log master..HEAD`).
 القواعد الملتزمة بها: لا مساس بـ `finance.ts` (سيرفر/فرونت)، لا schema ولا migrations، لا refactor خارج النطاق، لا أسرار في الملفات، نفس الرسائل العربية والأكواد.
 
 ---
