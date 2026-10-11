@@ -1,15 +1,12 @@
 import type { OrderItem, CompanyItem, CourierItem } from '../types';
 import {
+  computeOrderFinance,
+  aggregateCompanyFinance,
   groupOrdersByCompany,
-  isSettlementEligible,
-  collectedOfOrder,
-  companyCommissionOfOrder,
-  courierPayoutOfOrder,
   type CompanySettlementBlock,
   type SettlementTotals,
 } from './serverSettlements';
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
+import { isSettlementEligible } from './serverSettlements';
 
 export interface SettlementScopeInput {
   sheetNumbers?: string[];
@@ -35,6 +32,10 @@ export function filterSettlementOrders(orders: OrderItem[], input: SettlementSco
   });
 }
 
+/**
+ * بلوكات التسوية المحلية — كل الأرقام من الخدمة المالية المركزية (finance.ts).
+ * CR مولدة للعمولات. لا حساب مستقل هنا.
+ */
 export function computeCompanyBlocks(
   orders: OrderItem[],
   companies: CompanyItem[],
@@ -43,62 +44,62 @@ export function computeCompanyBlocks(
   const groups = groupOrdersByCompany(orders);
   const blocks: CompanySettlementBlock[] = [];
   for (const g of groups.values()) {
-    let collectedTotal = 0;
-    let companyCommissionTotal = 0;
-    let courierPayoutsTotal = 0;
-    const courierMap = new Map<
-      string,
-      { courierId: string | null; courierName: string; orderIds: string[]; count: number; payout: number }
-    >();
-    for (const o of g.list) {
-      collectedTotal += collectedOfOrder(o);
-      // العمولة للمسلم فقط — المرفوض والملغي صفر مهما كانت التجاوزات
-      const companyComm = o.status === 'OK' ? companyCommissionOfOrder(o, companies) : 0;
-      const payout = o.status === 'OK' ? courierPayoutOfOrder(o, couriers) : 0;
-      companyCommissionTotal += companyComm;
-      courierPayoutsTotal += payout;
-      const key = o.courierId || o.courierName || 'بدون مندوب';
-      const entry = courierMap.get(key) || {
-        courierId: o.courierId || null,
-        courierName: o.courierName || 'بدون مندوب',
-        orderIds: [] as string[],
-        count: 0,
-        payout: 0,
-      };
-      entry.orderIds.push(o.id);
-      entry.count += 1;
-      entry.payout = round2(entry.payout + payout);
-      courierMap.set(key, entry);
-    }
-    collectedTotal = round2(collectedTotal);
-    companyCommissionTotal = round2(companyCommissionTotal);
-    courierPayoutsTotal = round2(courierPayoutsTotal);
+    const items = g.list.map(o => ({ id: o.id, finance: computeOrderFinance(o, companies, couriers) }));
+    const agg = aggregateCompanyFinance(g.companyId, g.companyName, items);
+    const financeById = new Map(items.map(i => [i.id, i.finance]));
     const sheets = [...new Set(g.list.map(o => o.sheetNumber).filter(Boolean))] as string[];
     blocks.push({
-      companyId: g.companyId,
-      companyName: g.companyName,
+      companyId: agg.companyId,
+      companyName: agg.companyName,
       sheetNumbers: sheets,
       isFullyClosed: false,
-      orderIds: g.list.map(o => o.id),
-      orders: g.list.map(o => ({
-        id: o.id,
-        waybill: o.waybill,
-        customerName: o.customerName,
-        phone: o.phone,
-        codAmount: o.codAmount,
-        collectedAmount: o.collectedAmount ?? null,
-        status: o.status,
-        subStatus: o.subStatus ?? null,
-        courierName: o.courierName ?? null,
-        sheetNumber: o.sheetNumber ?? null,
+      orderIds: agg.orderIds,
+      orders: g.list.map(o => {
+        const f = financeById.get(o.id)!;
+        return {
+          id: o.id,
+          waybill: o.waybill,
+          customerName: o.customerName,
+          phone: o.phone,
+          codAmount: o.codAmount,
+          collectedAmount: o.collectedAmount ?? null,
+          status: o.status,
+          subStatus: o.subStatus ?? null,
+          courierName: o.courierName ?? null,
+          sheetNumber: o.sheetNumber ?? null,
+          outcome: f.outcome,
+          collected: f.collected,
+          companyCommission: f.companyCommission,
+          courierCommission: f.courierCommission,
+          attributedCourierName: f.attributedCourierName,
+          inclusionReason: f.inclusionReason,
+          isSettled: f.isSettled,
+          needsReview: f.needsReview,
+        };
+      }),
+      ordersCount: agg.ordersCount,
+      fullCount: agg.fullCount,
+      shippingOnlyCount: agg.shippingOnlyCount,
+      partialCount: agg.partialCount,
+      exchangeCount: agg.exchangeCount,
+      crCount: agg.crCount,
+      cancelledCount: agg.cancelledCount,
+      commissionableCount: agg.commissionableCount,
+      collectedTotal: agg.collectedTotal,
+      companyCommissionTotal: agg.companyCommissionTotal,
+      courierPayoutsTotal: agg.courierPayoutsTotal,
+      companyDue: agg.companyDue,
+      officeNet: agg.officeNet,
+      reviewCount: agg.reviewCount,
+      couriers: agg.couriers.map(c => ({
+        courierId: c.courierId,
+        courierName: c.courierName,
+        orderIds: c.orderIds,
+        count: c.count,
+        crCount: c.crCount,
+        payout: c.payout,
+        needsReview: c.needsReview,
       })),
-      ordersCount: g.list.length,
-      collectedTotal,
-      companyCommissionTotal,
-      courierPayoutsTotal,
-      companyDue: round2(collectedTotal - companyCommissionTotal),
-      officeNet: round2(companyCommissionTotal - courierPayoutsTotal),
-      couriers: [...courierMap.values()].sort((a, b) => b.payout - a.payout),
     });
   }
   return blocks.sort((a, b) => b.companyCommissionTotal - a.companyCommissionTotal);
@@ -106,13 +107,17 @@ export function computeCompanyBlocks(
 
 export function sumTotals(blocks: CompanySettlementBlock[]): SettlementTotals {
   const sum = (f: (c: CompanySettlementBlock) => number): number =>
-    round2(blocks.reduce((s, c) => s + f(c), 0));
+    Math.round(blocks.reduce((s, c) => s + f(c), 0) * 100) / 100;
   return {
     ordersCount: blocks.reduce((s, c) => s + c.ordersCount, 0),
+    commissionableCount: blocks.reduce((s, c) => s + c.commissionableCount, 0),
+    crCount: blocks.reduce((s, c) => s + c.crCount, 0),
+    cancelledCount: blocks.reduce((s, c) => s + c.cancelledCount, 0),
     collectedTotal: sum(c => c.collectedTotal),
     companyCommissionTotal: sum(c => c.companyCommissionTotal),
     courierPayoutsTotal: sum(c => c.courierPayoutsTotal),
     companyDue: sum(c => c.companyDue),
     officeNet: sum(c => c.officeNet),
+    reviewCount: blocks.reduce((s, c) => s + c.reviewCount, 0),
   };
 }

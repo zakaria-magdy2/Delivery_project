@@ -71,6 +71,19 @@ import {
   type SettlementScopeInput,
 } from '../services/settlementCalc';
 import {
+  serverAccountingSummary,
+  serverPerformanceSummary,
+  type AccountingSummary,
+  type PerformanceSummary,
+  type ReportFilter,
+} from '../services/serverAccounting';
+import {
+  computeOrderFinance,
+  aggregateCompanyFinance,
+  groupOrdersByCompany,
+  buildPerformance,
+} from '../services/finance';
+import {
   DEFAULT_COMPANIES,
   DEFAULT_COURIERS,
   DEFAULT_ORDERS,
@@ -108,6 +121,8 @@ const VALID_TABS = [
   'returns',
   'archive',
   'financial_settlement',
+  'accounting',
+  'performance',
   'export_excel',
 ];
 
@@ -514,11 +529,19 @@ export const useLogisticsData = () => {
           orderIds: [],
           orders: [],
           ordersCount: 0,
+          fullCount: 0,
+          shippingOnlyCount: 0,
+          partialCount: 0,
+          exchangeCount: 0,
+          crCount: 0,
+          cancelledCount: 0,
+          commissionableCount: 0,
           collectedTotal: 0,
           companyCommissionTotal: 0,
           courierPayoutsTotal: 0,
           companyDue: 0,
           officeNet: 0,
+          reviewCount: 0,
           couriers: [],
           isFullyClosed: true,
         });
@@ -675,6 +698,119 @@ export const useLogisticsData = () => {
       return { records: newRecords, settledOrderIds: pool.map(o => o.id) };
     },
     [orders, companies, couriers, currentUser, applySettledLocally]
+  );
+
+  // كشف الحساب والأداء — السيرفر يحسب، ومحليا نفس القواعد المركزية (finance.ts)
+  const handleAccountingSummary = useCallback(
+    async (filter: ReportFilter): Promise<AccountingSummary> => {
+      if (DATA_MODE === 'server') {
+        return serverAccountingSummary(filter);
+      }
+      const pool = [...orders, ...archiveOrders];
+      const seen = new Map<string, OrderItem>();
+      for (const o of pool) {
+        if (!seen.has(o.id)) seen.set(o.id, o);
+      }
+      const inRange = [...seen.values()].filter(o => {
+        const d = (o.shippingDate || '').slice(0, 10);
+        if (!d || d < filter.from || d > filter.to) return false;
+        if (filter.companyId && o.companyId !== filter.companyId) return false;
+        if (filter.sheetNumber && o.sheetNumber !== filter.sheetNumber) return false;
+        return true;
+      });
+      const groups = groupOrdersByCompany(inRange);
+      const companyList = [...groups.values()].map(g => {
+        const items = g.list.map(o => ({ id: o.id, finance: computeOrderFinance(o, companies, couriers) }));
+        const agg = aggregateCompanyFinance(g.companyId, g.companyName, items);
+        const financeById = new Map(items.map(i => [i.id, i.finance]));
+        return {
+          ...agg,
+          couriers: agg.couriers.map(c => ({
+            courierId: c.courierId,
+            courierName: c.courierName,
+            orderIds: c.orderIds,
+            count: c.count,
+            crCount: c.crCount,
+            payout: c.payout,
+            needsReview: c.needsReview,
+          })),
+          orders: g.list.map(o => {
+            const f = financeById.get(o.id)!;
+            return {
+              id: o.id,
+              waybill: o.waybill,
+              sheetNumber: o.sheetNumber || null,
+              companyId: o.companyId || null,
+              companyName: o.companyName,
+              status: o.status,
+              subStatus: o.subStatus || null,
+              outcome: f.outcome,
+              collected: f.collected,
+              companyCommission: f.companyCommission,
+              courierCommission: f.courierCommission,
+              attributedCourierId: f.attributedCourierId,
+              attributedCourierName: f.attributedCourierName,
+              attributionSource: f.attributionSource,
+              inclusionReason: f.inclusionReason,
+              settlementId: o.settlementId || null,
+              settlementStatus: (o.settlementId ? 'settled' : 'open') as 'settled' | 'open',
+              isReturned: f.isReturned,
+              needsReview: f.needsReview,
+            };
+          }),
+        };
+      });
+      companyList.sort((a, b) => b.companyCommissionTotal - a.companyCommissionTotal);
+      const sum = (f: (c: (typeof companyList)[number]) => number): number =>
+        Math.round(companyList.reduce((s, c) => s + f(c), 0) * 100) / 100;
+      return {
+        kind: 'report',
+        finalized: false,
+        range: { from: filter.from, to: filter.to, timezone: 'Africa/Cairo' },
+        companies: companyList,
+        totals: {
+          ordersCount: inRange.length,
+          commissionableCount: companyList.reduce((s, c) => s + c.commissionableCount, 0),
+          crCount: companyList.reduce((s, c) => s + c.crCount, 0),
+          cancelledCount: companyList.reduce((s, c) => s + c.cancelledCount, 0),
+          collectedTotal: sum(c => c.collectedTotal),
+          companyCommissionTotal: sum(c => c.companyCommissionTotal),
+          courierPayoutsTotal: sum(c => c.courierPayoutsTotal),
+          companyDue: sum(c => c.companyDue),
+          officeNet: sum(c => c.officeNet),
+          reviewCount: companyList.reduce((s, c) => s + c.reviewCount, 0),
+        },
+      };
+    },
+    [orders, archiveOrders, companies, couriers]
+  );
+
+  const handlePerformanceSummary = useCallback(
+    async (filter: ReportFilter): Promise<PerformanceSummary> => {
+      if (DATA_MODE === 'server') {
+        return serverPerformanceSummary(filter);
+      }
+      const accounting = await handleAccountingSummary(filter);
+      const built = buildPerformance(
+        accounting.companies.map(c => ({
+          ...c,
+          orders: c.orders.map(o => ({
+            id: o.id,
+            outcome: o.outcome,
+            sheetNumber: o.sheetNumber,
+            settlementId: o.settlementId,
+          })),
+        }))
+      );
+      return {
+        kind: 'report',
+        finalized: false,
+        range: accounting.range,
+        companies: built.companies,
+        rankings: built.rankings,
+      };
+    },
+    [handleAccountingSummary]
   );
 
   const handleAddCompany = useCallback(async (newComp: CompanyItem) => {
@@ -1123,6 +1259,8 @@ export const useLogisticsData = () => {
     handleCancelReturn,
     handlePreviewSettlement,
     handleCloseCompanySettlement,
+    handleAccountingSummary,
+    handlePerformanceSummary,
     handleAddCompany,
     handleUpdateCompany,
     handleDeleteCompany,

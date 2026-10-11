@@ -183,6 +183,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <button
+          onClick={() => onSelectTab('accounting')}
+          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md transition-colors ${
+            currentTab === 'accounting'
+              ? 'bg-zinc-800 text-zinc-100 font-semibold'
+              : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
+          }`}
+        >
+          <span>كشف الحساب</span>
+        </button>
+
+        <button
+          onClick={() => onSelectTab('performance')}
+          className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md transition-colors ${
+            currentTab === 'performance'
+              ? 'bg-zinc-800 text-zinc-100 font-semibold'
+              : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
+          }`}
+        >
+          <span>أداء الشركات</span>
+        </button>
+
+        <button
           onClick={() => onSelectTab('export_excel')}
           className={`w-full flex items-center justify-between px-3 py-2.5 rounded-md transition-colors ${
             currentTab === 'export_excel'

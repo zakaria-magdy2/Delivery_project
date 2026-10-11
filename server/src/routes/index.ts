@@ -5,6 +5,7 @@ import { courierController } from '../controllers/courierController';
 import { sheetController } from '../controllers/sheetController';
 import { settlementController } from '../controllers/settlementController';
 import { returnController } from '../controllers/returnController';
+import { reportingController } from '../controllers/reportingController';
 import { authController } from '../controllers/authController';
 import { authMiddleware, requireRole } from '../middleware/auth';
 import { prisma } from '../config/database';
@@ -77,6 +78,10 @@ router.post('/sheets/transfer', requireRole('admin', 'manager'), sheetController
 router.post('/settlements/preview', settlementController.preview);
 router.post('/settlements/close', requireRole('admin', 'manager'), settlementController.close);
 router.get('/settlements', settlementController.list);
+
+// Accounting & performance reports — read-only previews (kind: report), never create transactions
+router.post('/accounting/summary', reportingController.accounting);
+router.post('/performance/summary', reportingController.performance);
 
 // Return transaction routes — references original orders, never duplicates them
 router.get('/returns/eligible', returnController.eligible);

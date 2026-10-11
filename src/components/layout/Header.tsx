@@ -37,6 +37,10 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, isOrderDetailsOpen }
         return 'أرشيف المرتجعات السابقة';
       case 'financial_settlement':
         return 'تقفيل الشيتات والحسابات';
+      case 'accounting':
+        return 'كشف حساب الشركات (تقرير)';
+      case 'performance':
+        return 'أداء الشركات (تقرير)';
       case 'export_excel':
         return 'سحبة الأبديت وتصدير الإكسيل للشركات';
       default:

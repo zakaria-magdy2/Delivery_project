@@ -1,12 +1,20 @@
 import type { OrderItem, CompanyItem, CourierItem } from '../types';
 import { apiClient } from './apiClient';
+import {
+  computeOrderFinance as centralComputeOrderFinance,
+  aggregateCompanyFinance as centralAggregate,
+  groupOrdersByCompany as centralGroup,
+  companyKeyOf as centralCompanyKey,
+} from './finance';
 
 export interface CourierShare {
   courierId: string | null;
   courierName: string;
   orderIds: string[];
   count: number;
+  crCount: number;
   payout: number;
+  needsReview: boolean;
 }
 
 export interface SettlementOrderRow {
@@ -20,6 +28,14 @@ export interface SettlementOrderRow {
   subStatus: string | null;
   courierName: string | null;
   sheetNumber: string | null;
+  outcome: string;
+  collected: number;
+  companyCommission: number;
+  courierCommission: number;
+  attributedCourierName: string;
+  inclusionReason: string;
+  isSettled: boolean;
+  needsReview: boolean;
 }
 
 export interface CompanySettlementBlock {
@@ -29,11 +45,19 @@ export interface CompanySettlementBlock {
   orderIds: string[];
   orders?: SettlementOrderRow[];
   ordersCount: number;
+  fullCount: number;
+  shippingOnlyCount: number;
+  partialCount: number;
+  exchangeCount: number;
+  crCount: number;
+  cancelledCount: number;
+  commissionableCount: number;
   collectedTotal: number;
   companyCommissionTotal: number;
   courierPayoutsTotal: number;
   companyDue: number;
   officeNet: number;
+  reviewCount: number;
   couriers: CourierShare[];
   closedRecord?: Record<string, unknown> | null;
   isFullyClosed: boolean;
@@ -41,11 +65,15 @@ export interface CompanySettlementBlock {
 
 export interface SettlementTotals {
   ordersCount: number;
+  commissionableCount: number;
+  crCount: number;
+  cancelledCount: number;
   collectedTotal: number;
   companyCommissionTotal: number;
   courierPayoutsTotal: number;
   companyDue: number;
   officeNet: number;
+  reviewCount: number;
 }
 
 export interface SettlementPreview {
@@ -68,6 +96,8 @@ export interface SettlementRecord {
   couriers: CourierShare[];
   closedBy?: string;
   closedAt: string;
+  /** نسخة القواعد: 'v2' نهائية — غيابها يعني سجل legacy (v1) محفوظ كما هو */
+  rulesVersion?: string | null;
 }
 
 export interface SettlementScope {
@@ -119,6 +149,7 @@ function parseRecord(raw: Record<string, unknown>): SettlementRecord {
     couriers,
     closedBy: typeof raw.closedBy === 'string' ? raw.closedBy : undefined,
     closedAt: String(raw.closedAt || ''),
+    rulesVersion: typeof raw.rulesVersion === 'string' ? raw.rulesVersion : null,
   };
 }
 
@@ -160,24 +191,18 @@ export const serverListSettlements = async (filter?: {
 };
 
 export function companyKeyOf(o: Pick<OrderItem, 'companyId' | 'companyName'>): string {
-  return o.companyId || `name:${o.companyName}`;
+  return centralCompanyKey(o);
 }
 
 export function groupOrdersByCompany<T extends Pick<OrderItem, 'companyId' | 'companyName'>>(
   orders: T[]
 ): Map<string, { companyId: string | null; companyName: string; list: T[] }> {
-  const map = new Map<string, { companyId: string | null; companyName: string; list: T[] }>();
-  for (const o of orders) {
-    const key = companyKeyOf(o);
-    const g = map.get(key) || { companyId: o.companyId || null, companyName: o.companyName, list: [] as T[] };
-    g.list.push(o);
-    map.set(key, g);
-  }
-  return map;
+  return centralGroup(orders);
 }
 
+/** مؤهل للتسوية: نتيجة مالية (OK بكل أنواعه + CR) ولم يُقفل من قبل. */
 export function isSettlementEligible(o: Pick<OrderItem, 'status' | 'settlementId'>): boolean {
-  return o.status === 'OK' && !o.settlementId;
+  return (o.status === 'OK' || o.status === 'CR') && !o.settlementId;
 }
 
 export function collectedOfOrder(o: Pick<OrderItem, 'subStatus' | 'collectedAmount' | 'codAmount'>): number {
@@ -189,7 +214,7 @@ export function companyCommissionOfOrder(
   o: Pick<OrderItem, 'companyCommission' | 'companyId'>,
   companies: CompanyItem[]
 ): number {
-  // nullish فقط — override صريح بصفر يبقى صفرا (مطابق لسلوك السيرفر)
+  // nullish فقط — override صريح بصفر يبقى صفرا (مطابق للمركزية والسيرفر)
   if (o.companyCommission !== null && o.companyCommission !== undefined) {
     return Number(o.companyCommission);
   }
@@ -201,4 +226,17 @@ export function courierPayoutOfOrder(
   couriers: CourierItem[]
 ): number {
   return o.courierCommission ?? couriers.find(c => c.id === o.courierId)?.commission ?? 0;
+}
+
+/** مالية الأوردر عبر المركزية — الواجهة الوحيدة المعتمدة للحساب محليا. */
+export function computeOrderFinance(o: OrderItem, companies: CompanyItem[], couriers: CourierItem[]) {
+  return centralComputeOrderFinance(o, companies, couriers);
+}
+
+export function aggregateCompanyFinance(
+  companyId: string | null,
+  companyName: string,
+  items: Array<{ id: string; finance: ReturnType<typeof centralComputeOrderFinance> }>
+) {
+  return centralAggregate(companyId, companyName, items);
 }

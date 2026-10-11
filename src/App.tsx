@@ -21,6 +21,8 @@ import { ZonesPage } from './pages/Zones/ZonesPage';
 import { ReturnsPage } from './pages/Returns/ReturnsPage';
 import { ArchivePage } from './pages/Archive/ArchivePage';
 import { SheetSettlementPage } from './pages/SheetSettlement/SheetSettlementPage';
+import { AccountingPage } from './pages/Accounting/AccountingPage';
+import { PerformancePage } from './pages/Performance/PerformancePage';
 import { ExportPage } from './pages/Export/ExportPage';
 import { OrderDetailsPage } from './pages/OrderDetails/OrderDetailsPage';
 import { SheetDetailPage } from './pages/SheetDetails/SheetDetailPage';
@@ -80,6 +82,8 @@ const AppContent: React.FC = () => {
     handleCancelReturn,
     handlePreviewSettlement,
     handleCloseCompanySettlement,
+    handleAccountingSummary,
+    handlePerformanceSummary,
     handleAddCompany,
     handleUpdateCompany,
     handleDeleteCompany,
@@ -320,7 +324,12 @@ const AppContent: React.FC = () => {
 
                   {currentTab === 'archive' && (
                     <ErrorBoundary fallbackTitle="تعذر فتح أرشيف الشحنات">
-                      <ArchivePage archiveOrders={archiveOrders} onViewDetails={openDetails} />
+                      <ArchivePage
+                        archiveOrders={archiveOrders}
+                        companies={companies}
+                        couriers={couriers}
+                        onViewDetails={openDetails}
+                      />
                     </ErrorBoundary>
                   )}
 
@@ -331,6 +340,21 @@ const AppContent: React.FC = () => {
                         onPreviewSettlement={handlePreviewSettlement}
                         onCloseCompanySettlement={handleCloseCompanySettlement}
                       />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'accounting' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح كشف الحساب">
+                      <AccountingPage
+                        onFetchAccounting={handleAccountingSummary}
+                        onViewDetails={openDetails}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {currentTab === 'performance' && (
+                    <ErrorBoundary fallbackTitle="تعذر فتح شاشة الأداء">
+                      <PerformancePage onFetchPerformance={handlePerformanceSummary} />
                     </ErrorBoundary>
                   )}
 

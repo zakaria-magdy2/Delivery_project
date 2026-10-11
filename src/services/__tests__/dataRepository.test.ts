@@ -238,7 +238,7 @@ describe('Settlement commission rules (local calc)', () => {
     expect(b.companyDue).toBe(460);
   });
 
-  it('المرفوض والملغي: صفر عمولة مهما كانت التجاوزات', () => {
+  it('المرفوض (CR): عمولة شركة ومندوب على محصل صفري — الملغي: صفر', () => {
     const [b] = computeCompanyBlocks(
       [
         base({ id: 'a', waybill: 'A', status: 'CR', collectedAmount: 0, courierCommission: 99 }),
@@ -253,8 +253,13 @@ describe('Settlement commission rules (local calc)', () => {
       companies,
       couriers
     );
-    expect(b.companyCommissionTotal).toBe(0);
-    expect(b.courierPayoutsTotal).toBe(0);
+    // CR مولدة للعمولات (40 شركة + 99 مندوب override) على محصل صفر
+    expect(b.crCount).toBe(1);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.courierPayoutsTotal).toBe(99);
+    expect(b.collectedTotal).toBe(0);
+    expect(b.companyDue).toBe(-40);
+    expect(b.cancelledCount).toBe(1);
   });
 
   it('صافي الشركة السالب يبقى كما هو بدون حد أدنى', () => {
@@ -266,17 +271,18 @@ describe('Settlement commission rules (local calc)', () => {
     expect(b.companyDue).toBe(-30);
   });
 
-  it('فلتر الأهلية يستبعد المرفوض والمتقفل مسبقا', () => {
+  it('فلتر الأهلية يشمل المرفوض (CR مولدة) ويستبعد الملغي والمتقفل', () => {
     const list = filterSettlementOrders(
       [
         base({ id: 'a', waybill: 'A' }),
         base({ id: 'b', waybill: 'B', status: 'CR' }),
         base({ id: 'c', waybill: 'C', settlementId: 'st-1' }),
         base({ id: 'd', waybill: 'D', status: 'BL' }),
+        base({ id: 'e', waybill: 'E', status: 'CANCELLED' }),
       ],
       {}
     );
-    expect(list.map(o => o.id)).toEqual(['a']);
+    expect(list.map(o => o.id)).toEqual(['a', 'b']);
   });
 
   it('override صفري صريح يبقى صفرا (تكافؤ مع السيرفر)', () => {

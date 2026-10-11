@@ -1,6 +1,10 @@
 import React, { useState, useCallback, useRef } from 'react';
 import type { OrderItem, CourierItem } from '../../types';
-import { canUpdateStatus, getOkCourierBlockReason } from '../../services/dataRepository';
+import {
+  canUpdateStatus,
+  getOkCourierBlockReason,
+  getCrCourierBlockReason,
+} from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
 import { sanitizeWaybill, sanitizeInput } from '../../security/sanitizer';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
@@ -225,9 +229,13 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
         const extraNotes = [userNotes, quickNote].filter(Boolean).join(' — ');
         const finalNotes = extraNotes ? `${notes}${extraNotes ? ` — ${extraNotes}` : ''}` : notes;
 
-        // الأوكيه يشترط وجود مندوب على الأوردر حتى تحسب عمولته على المندوب الصحيح
+        // الأوكيه والـCR (نتائج مالية) يشترطان مندوبا مسؤولا مسجلا لإسناد العمولة
         if (bulkAction.mainAction === 'OK') {
           const blockReason = getOkCourierBlockReason(order);
+          if (blockReason) throw new Error(blockReason);
+        }
+        if (bulkAction.mainAction === 'CR') {
+          const blockReason = getCrCourierBlockReason(order);
           if (blockReason) throw new Error(blockReason);
         }
 

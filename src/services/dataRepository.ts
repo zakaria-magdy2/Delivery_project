@@ -201,10 +201,12 @@ export type LocalReturnReason =
 export const applicableReturnReasons = (order: {
   status: string;
   subStatus?: string | null;
+  previousStatus?: string | null;
   timeline?: Array<{ title?: string; time?: string }> | null;
 }): LocalReturnReason[] => {
   if (order.status === 'CR') return ['CR'];
   if (order.status === 'CANCELLED') return ['CANCEL_SHIPMENT'];
+  if (order.status === 'COLLECTED' && order.previousStatus === 'CR') return ['CR'];
   if (order.status === 'OK' || order.status === 'COLLECTED') {
     if (order.subStatus === 'PARTIAL') return ['PARTIAL'];
     if (order.subStatus === 'SHIPPING_ONLY') return ['SHIPPING_ONLY'];
@@ -365,6 +367,16 @@ export const getOkCourierBlockReason = (order: {
 }): string | null => {
   if (order.courierId || order.courierName) return null;
   return `بوليصة [${order.waybill}] ليست على مندوب — اضربها على مندوب أولاً قبل إعطاء أوكيه`;
+};
+
+// الـCR (نتيجة مالية مولدة للعمولات) يشترط نفس الشيء — عمولة المندوب تُسند للمسؤول المسجل
+export const getCrCourierBlockReason = (order: {
+  waybill: string;
+  courierId?: string;
+  courierName?: string;
+}): string | null => {
+  if (order.courierId || order.courierName) return null;
+  return `بوليصة [${order.waybill}] ليست على مندوب — اضربها على مندوب أولاً قبل تسجيل CR`;
 };
 
 // ===================== النسخ الاحتياطي والاستعادة =====================

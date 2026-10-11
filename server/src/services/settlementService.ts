@@ -1,9 +1,17 @@
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
+import {
+  computeOrderFinance,
+  aggregateCompanyFinance,
+  companyKeyOf,
+  round2,
+  type OrderFinance,
+} from './finance';
 
-// الأوردرات المؤهلة ماليا: المسلمة فقط (كل الأنواع الفرعية) بشرط عدم تقفيلها مسبقا.
-// CR والملغي غير مولدين للعمولة إطلاقا — يبقيان للمسار التشغيلي (مرتجعات) فقط.
-const ELIGIBLE_STATUSES = ['OK'] as const;
+// الأوردرات المؤهلة ماليا: نتائج التسليم (OK بكل أنواعه) + CR — بشرط عدم تقفيلها مسبقا.
+// CR مولدة لعمولة الشركة والمندوب حتى لو المحصل صفر (قاعدة نهائية).
+// CANCELLED غير مولدة إطلاقا.
+const ELIGIBLE_STATUSES = ['OK', 'CR'] as const;
 
 type OrderRow = Prisma.OrderGetPayload<{ include: { timeline: true } }>;
 
@@ -12,7 +20,9 @@ export interface CourierShare {
   courierName: string;
   orderIds: string[];
   count: number;
+  crCount: number;
   payout: number;
+  needsReview: boolean;
 }
 
 export interface SettlementOrderRow {
@@ -26,6 +36,14 @@ export interface SettlementOrderRow {
   subStatus: string | null;
   courierName: string | null;
   sheetNumber: string | null;
+  outcome: string;
+  collected: number;
+  companyCommission: number;
+  courierCommission: number;
+  attributedCourierName: string | null;
+  inclusionReason: string;
+  isSettled: boolean;
+  needsReview: boolean;
 }
 
 export interface CompanyBlock {
@@ -35,25 +53,22 @@ export interface CompanyBlock {
   orderIds: string[];
   orders: SettlementOrderRow[];
   ordersCount: number;
+  fullCount: number;
+  shippingOnlyCount: number;
+  partialCount: number;
+  exchangeCount: number;
+  crCount: number;
+  cancelledCount: number;
+  commissionableCount: number;
   collectedTotal: number;
   companyCommissionTotal: number;
   courierPayoutsTotal: number;
   companyDue: number;
   officeNet: number;
+  reviewCount: number;
   couriers: CourierShare[];
   closedRecord?: Record<string, unknown> | null;
   isFullyClosed: boolean;
-}
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
-
-function collectedOf(o: {
-  subStatus: string | null;
-  collectedAmount: number | null;
-  codAmount: number;
-}): number {
-  if (o.subStatus === 'FULL') return o.collectedAmount ?? o.codAmount;
-  return o.collectedAmount ?? 0;
 }
 
 export class SettlementService {
@@ -68,25 +83,35 @@ export class SettlementService {
     };
   }
 
-  // العمولة فقط للأوردرات المسلمة — CR والملغي وغير المؤهل = صفر مهما كانت التجاوزات
-  private companyCommissionPerOrder(
-    o: { status: string; companyCommission: number | null; companyId: string | null },
-    companyById: Map<string, { commission: number | null }>
-  ): number {
-    if (o.status !== 'OK') return 0;
-    if (typeof o.companyCommission === 'number') return o.companyCommission;
-    if (o.companyId) return companyById.get(o.companyId)?.commission ?? 0;
-    return 0;
-  }
-
-  private courierPayoutPerOrder(
-    o: { status: string; courierCommission: number | null; courierId: string | null },
+  // مالية الأوردر الواحد — عبر الخدمة المركزية فقط (ممنوع أي حساب مستقل هنا)
+  private financeOfOrder(
+    o: OrderRow,
+    companyById: Map<string, { commission: number | null }>,
     courierById: Map<string, { commission: number }>
-  ): number {
-    if (o.status !== 'OK') return 0;
-    if (typeof o.courierCommission === 'number') return o.courierCommission;
-    if (o.courierId) return courierById.get(o.courierId)?.commission ?? 0;
-    return 0;
+  ): OrderFinance {
+    const companyRate = o.companyId ? companyById.get(o.companyId)?.commission : null;
+    // الإسناد للمسلِّم الفعلي: المسجل لحظة التسليم أولا (deliveredBy)، ثم الحالي
+    const attributedId = o.deliveredByCourierId || o.courierId;
+    const courierRate = attributedId ? courierById.get(attributedId)?.commission : null;
+    return computeOrderFinance(
+      {
+        status: o.status,
+        subStatus: o.subStatus,
+        previousStatus: o.previousStatus,
+        collectedAmount: o.collectedAmount,
+        codAmount: o.codAmount,
+        companyCommission: o.companyCommission,
+        companyId: o.companyId,
+        courierCommission: o.courierCommission,
+        courierId: o.courierId,
+        courierName: o.courierName,
+        deliveredByCourierId: o.deliveredByCourierId,
+        deliveredByCourierName: o.deliveredByCourierName,
+        settlementId: o.settlementId,
+      },
+      companyRate,
+      courierRate
+    );
   }
 
   private buildBlock(
@@ -96,63 +121,65 @@ export class SettlementService {
     companyById: Map<string, { commission: number | null }>,
     courierById: Map<string, { commission: number }>
   ): Omit<CompanyBlock, 'closedRecord' | 'sheetNumbers' | 'isFullyClosed'> & { orderIds: string[] } {
-    let collectedTotal = 0;
-    let companyCommissionTotal = 0;
-    let courierPayoutsTotal = 0;
-    const courierMap = new Map<string, CourierShare>();
-
-    for (const o of orders) {
-      collectedTotal += collectedOf(o);
-      companyCommissionTotal += this.companyCommissionPerOrder(o, companyById);
-      const payout = this.courierPayoutPerOrder(o, courierById);
-      courierPayoutsTotal += payout;
-
-      const key = o.courierId || o.courierName || 'بدون مندوب';
-      const entry = courierMap.get(key) || {
-        courierId: o.courierId,
-        courierName: o.courierName || 'بدون مندوب',
-        orderIds: [] as string[],
-        count: 0,
-        payout: 0,
-      };
-      entry.orderIds.push(o.id);
-      entry.count += 1;
-      entry.payout = round2(entry.payout + payout);
-      courierMap.set(key, entry);
-    }
-
-    collectedTotal = round2(collectedTotal);
-    companyCommissionTotal = round2(companyCommissionTotal);
-    courierPayoutsTotal = round2(courierPayoutsTotal);
+    const items = orders.map(o => ({ id: o.id, finance: this.financeOfOrder(o, companyById, courierById) }));
+    const agg = aggregateCompanyFinance(companyId, companyName, items);
+    const financeById = new Map(items.map(i => [i.id, i.finance]));
 
     return {
       companyId,
       companyName,
-      orderIds: orders.map(o => o.id),
-      orders: orders.map(o => ({
-        id: o.id,
-        waybill: o.waybill,
-        customerName: o.customerName,
-        phone: o.phone,
-        codAmount: o.codAmount,
-        collectedAmount: o.collectedAmount,
-        status: o.status,
-        subStatus: o.subStatus,
-        courierName: o.courierName,
-        sheetNumber: o.sheetNumber,
+      orderIds: agg.orderIds,
+      orders: orders.map(o => {
+        const f = financeById.get(o.id)!;
+        return {
+          id: o.id,
+          waybill: o.waybill,
+          customerName: o.customerName,
+          phone: o.phone,
+          codAmount: o.codAmount,
+          collectedAmount: o.collectedAmount,
+          status: o.status,
+          subStatus: o.subStatus,
+          courierName: o.courierName,
+          sheetNumber: o.sheetNumber,
+          outcome: f.outcome,
+          collected: f.collected,
+          companyCommission: f.companyCommission,
+          courierCommission: f.courierCommission,
+          attributedCourierName: f.attributedCourierName,
+          inclusionReason: f.inclusionReason,
+          isSettled: f.isSettled,
+          needsReview: f.needsReview,
+        };
+      }),
+      ordersCount: agg.ordersCount,
+      fullCount: agg.fullCount,
+      shippingOnlyCount: agg.shippingOnlyCount,
+      partialCount: agg.partialCount,
+      exchangeCount: agg.exchangeCount,
+      crCount: agg.crCount,
+      cancelledCount: agg.cancelledCount,
+      commissionableCount: agg.commissionableCount,
+      collectedTotal: agg.collectedTotal,
+      companyCommissionTotal: agg.companyCommissionTotal,
+      courierPayoutsTotal: agg.courierPayoutsTotal,
+      companyDue: agg.companyDue,
+      officeNet: agg.officeNet,
+      reviewCount: agg.reviewCount,
+      couriers: agg.couriers.map(c => ({
+        courierId: c.courierId,
+        courierName: c.courierName,
+        orderIds: c.orderIds,
+        count: c.count,
+        crCount: c.crCount,
+        payout: c.payout,
+        needsReview: c.needsReview,
       })),
-      ordersCount: orders.length,
-      collectedTotal,
-      companyCommissionTotal,
-      courierPayoutsTotal,
-      companyDue: round2(collectedTotal - companyCommissionTotal),
-      officeNet: round2(companyCommissionTotal - courierPayoutsTotal),
-      couriers: [...courierMap.values()].sort((a, b) => b.payout - a.payout),
     };
   }
 
   private companyKey(o: { companyId: string | null; companyName: string }): string {
-    return o.companyId || `name:${o.companyName}`;
+    return companyKeyOf(o);
   }
 
   private async findEligibleOrders(filter: {
@@ -184,11 +211,15 @@ export class SettlementService {
     companies: CompanyBlock[];
     totals: {
       ordersCount: number;
+      commissionableCount: number;
+      crCount: number;
+      cancelledCount: number;
       collectedTotal: number;
       companyCommissionTotal: number;
       courierPayoutsTotal: number;
       companyDue: number;
       officeNet: number;
+      reviewCount: number;
     };
   }> {
     const orders = await this.findEligibleOrders(filter);
@@ -255,11 +286,19 @@ export class SettlementService {
           orderIds: [],
           orders: [],
           ordersCount: 0,
+          fullCount: 0,
+          shippingOnlyCount: 0,
+          partialCount: 0,
+          exchangeCount: 0,
+          crCount: 0,
+          cancelledCount: 0,
+          commissionableCount: 0,
           collectedTotal: 0,
           companyCommissionTotal: 0,
           courierPayoutsTotal: 0,
           companyDue: 0,
           officeNet: 0,
+          reviewCount: 0,
           couriers: [],
           closedRecord: rec as unknown as Record<string, unknown>,
           isFullyClosed: true,
@@ -271,11 +310,15 @@ export class SettlementService {
 
     const totals = {
       ordersCount: orders.length,
+      commissionableCount: companies.reduce((s, c) => s + c.commissionableCount, 0),
+      crCount: companies.reduce((s, c) => s + c.crCount, 0),
+      cancelledCount: companies.reduce((s, c) => s + c.cancelledCount, 0),
       collectedTotal: round2(companies.reduce((s, c) => s + c.collectedTotal, 0)),
       companyCommissionTotal: round2(companies.reduce((s, c) => s + c.companyCommissionTotal, 0)),
       courierPayoutsTotal: round2(companies.reduce((s, c) => s + c.courierPayoutsTotal, 0)),
       companyDue: round2(companies.reduce((s, c) => s + c.companyDue, 0)),
       officeNet: round2(companies.reduce((s, c) => s + c.officeNet, 0)),
+      reviewCount: companies.reduce((s, c) => s + c.reviewCount, 0),
     };
 
     return { companies, totals };
@@ -354,13 +397,21 @@ export class SettlementService {
             couriersJson: JSON.stringify(block.couriers),
             status: 'Closed',
             closedBy: closedBy || undefined,
+            // v2 = القواعد النهائية (CR مولدة للعمولات). السجلات القديمة بلا نسخة = legacy v1 وتُحفظ كما هي
+            rulesVersion: 'v2',
           },
         });
 
         const ids = block.orderIds;
+        // يُحفظ أصل الحالة (OK/CR) في previousStatus حتى لا يضيع مصدر الأوردر —
+        // يلزم للإرجاع الفيزيائي اللاحق (CR متقفل) وللتدقيق دون المساس باللقطة المالية
         await tx.order.updateMany({
-          where: { id: { in: ids } },
-          data: { status: 'COLLECTED', settlementId: record.id },
+          where: { id: { in: ids }, status: 'OK' },
+          data: { status: 'COLLECTED', settlementId: record.id, previousStatus: 'OK' },
+        });
+        await tx.order.updateMany({
+          where: { id: { in: ids }, status: 'CR' },
+          data: { status: 'COLLECTED', settlementId: record.id, previousStatus: 'CR' },
         });
         await tx.timelineEvent.createMany({
           data: ids.map(orderId => ({

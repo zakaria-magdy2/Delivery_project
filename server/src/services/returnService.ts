@@ -58,14 +58,18 @@ export function isFollowOverdue(
   return now.getTime() - start.getTime() > FOLLOW_OVERDUE_MS;
 }
 
-// الأسباب المنطبقة على الأوردر — فارغة تعني غير مؤهل
+// الأسباب المنطبقة على الأوردر — فارغة تعني غير مؤهل.
+// CR المتقفل ماليا (COLLECTED بأصل CR) يبقى قابلا للإرجاع الفيزيائي —
+// التنفيذ لا يمس التسوية المغلقة (لا عكس تلقائي).
 export function applicableReturnReasons(order: {
   status: string;
   subStatus: string | null;
+  previousStatus?: string | null;
   timeline?: Array<{ title: string; time: Date | string }> | null;
 }): ReturnReason[] {
   if (order.status === 'CR') return ['CR'];
   if (order.status === 'CANCELLED') return ['CANCEL_SHIPMENT'];
+  if (order.status === 'COLLECTED' && order.previousStatus === 'CR') return ['CR'];
   if (order.status === 'OK' || order.status === 'COLLECTED') {
     if (order.subStatus === 'PARTIAL') return ['PARTIAL'];
     if (order.subStatus === 'SHIPPING_ONLY') return ['SHIPPING_ONLY'];

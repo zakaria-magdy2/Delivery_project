@@ -50,6 +50,8 @@ export interface OrderItem {
   courierId?: string;
   courierName?: string;
   courierCommission?: number; // عمولة المندوب عن هذه الشحنة
+  deliveredByCourierId?: string; // المندوب المسلِّم الفعلي لحظة النتيجة المالية (لقطة)
+  deliveredByCourierName?: string;
   shippingDate: string;
   holdReason?: string;
   postponedUntil?: string;

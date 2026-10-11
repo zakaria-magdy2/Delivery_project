@@ -1,16 +1,23 @@
 import React, { useState, useMemo } from 'react';
-import type { OrderItem } from '../../types';
+import type { OrderItem, CompanyItem, CourierItem } from '../../types';
 import { sanitizeInput } from '../../security/sanitizer';
 import { exportSettlementToExcel, exportReturnsToExcel } from '../../services/excelService';
 
 interface ArchivePageProps {
   archiveOrders: OrderItem[];
+  companies: CompanyItem[];
+  couriers: CourierItem[];
   onViewDetails: (orderId: string) => void;
 }
 
 type ArchiveFilterType = 'ALL' | 'COLLECTED' | 'RETURNED';
 
-export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewDetails }) => {
+export const ArchivePage: React.FC<ArchivePageProps> = ({
+  archiveOrders,
+  companies,
+  couriers,
+  onViewDetails,
+}) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterType, setFilterType] = useState<ArchiveFilterType>('ALL');
   const [filterSender, setFilterSender] = useState<string>('ALL');
@@ -82,7 +89,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({ archiveOrders, onViewD
 
   const handleExport = () => {
     if (filterType === 'COLLECTED') {
-      exportSettlementToExcel(filtered, new Map(), 'أرشيف_الحسابات_الموردة');
+      exportSettlementToExcel(filtered, companies, couriers, 'أرشيف_الحسابات_الموردة');
     } else {
       exportReturnsToExcel(filtered, 'أرشيف_الشحنات');
     }

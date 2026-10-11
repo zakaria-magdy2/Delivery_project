@@ -26,6 +26,7 @@ const fmt = (n: number): string => n.toLocaleString();
 function BlockFigures({ block }: { block: CompanySettlementBlock }) {
   const cards: Array<{ label: string; value: string; accent: string }> = [
     { label: 'عدد الأوردرات', value: String(block.ordersCount), accent: 'text-zinc-800' },
+    { label: 'CR (مولدة للعمولة)', value: String(block.crCount || 0), accent: 'text-orange-700' },
     { label: 'إجمالي المحصل', value: `${fmt(block.collectedTotal)} ج.م`, accent: 'text-blue-700' },
     { label: 'عمولة الشركة', value: `${fmt(block.companyCommissionTotal)} ج.م`, accent: 'text-indigo-700' },
     { label: 'مستحقات المناديب', value: `${fmt(block.courierPayoutsTotal)} ج.م`, accent: 'text-amber-700' },
@@ -371,9 +372,17 @@ export const SheetSettlementPage: React.FC<SheetSettlementPageProps> = ({
               <div className="flex items-center gap-3">
                 <h3 className="text-sm font-bold text-zinc-900">{block.companyName}</h3>
                 {isClosed ? (
-                  <span className="px-2.5 py-1 bg-zinc-700 text-white rounded text-[11px] font-bold">
-                    مغلقة
-                  </span>
+                  <>
+                    <span className="px-2.5 py-1 bg-zinc-700 text-white rounded text-[11px] font-bold">
+                      مغلقة
+                    </span>
+                    {block.closedRecord &&
+                      (block.closedRecord as { rulesVersion?: string }).rulesVersion !== 'v2' && (
+                        <span className="px-2.5 py-1 bg-zinc-100 text-zinc-500 border border-zinc-300 rounded text-[11px] font-bold">
+                          سجل قديم (v1) — محفوظ كما هو ولا يُعاد حسابه
+                        </span>
+                      )}
+                  </>
                 ) : (
                   <span className="px-2.5 py-1 bg-amber-100 text-amber-900 rounded text-[11px] font-bold">
                     بانتظار التقفيل

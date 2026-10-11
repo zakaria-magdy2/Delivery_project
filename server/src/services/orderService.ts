@@ -48,6 +48,46 @@ function assertSettledEditable(data: Record<string, unknown>, waybill: string): 
   }
 }
 
+const scalarOf = (v: unknown): string | number | undefined => {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'object') {
+    const obj = v as Record<string, unknown>;
+    if ('set' in obj) {
+      const s = obj.set;
+      return s === undefined || s === null ? undefined : (s as string | number);
+    }
+    return undefined;
+  }
+  return v as string | number;
+};
+
+/** النتائج المالية التي تتطلب مندوبا مسؤولا مسجلا (OK بكل أنواعه + CR). */
+const COURIER_REQUIRED_STATUSES = new Set(['OK', 'CR']);
+
+/**
+ * لقطة المسلِّم الفعلي: عند التحول إلى نتيجة مالية (OK/CR) يُسجل المندوب الحالي
+ * في deliveredBy* ولا يتحرك مع أي إعادة تعيين لاحقة قبل التقفيل.
+ * يرمي عند غياب المندوب — العمولة لا تُسند لمجهول أبدا.
+ */
+function applyDeliveredBySnapshot(
+  data: Record<string, unknown>,
+  existing: { courierId: string | null; courierName: string | null } | null,
+  waybill: string
+): void {
+  const newStatus = scalarOf(data.status);
+  if (newStatus === undefined || !COURIER_REQUIRED_STATUSES.has(String(newStatus))) return;
+  const courierId = (scalarOf(data.courierId) as string | undefined) ?? existing?.courierId ?? null;
+  const courierName =
+    (scalarOf(data.courierName) as string | undefined) ?? existing?.courierName ?? null;
+  if (!courierId && !courierName) {
+    throw new ValidationError(
+      `بوليصة [${waybill}] لا يمكن تحويلها إلى [${newStatus}] بدون مندوب مسؤول مسجل — حدد المندوب أولا`
+    );
+  }
+  data.deliveredByCourierId = courierId;
+  data.deliveredByCourierName = courierName;
+}
+
 export interface OrderFilters {
   query?: string;
   status?: string;
@@ -294,6 +334,16 @@ export class OrderService {
             results.errors.push(`تم تخطي ${waybill} — متقفل حسابها ولا تقبل التعديل بالاستيراد`);
             continue;
           }
+          try {
+            applyDeliveredBySnapshot(
+              orderData as Record<string, unknown>,
+              { courierId: existing.courierId, courierName: existing.courierName },
+              waybill
+            );
+          } catch (e) {
+            results.errors.push(e instanceof Error ? e.message : `فشل في ${waybill}`);
+            continue;
+          }
           const updated = await prisma.order.update({
             where: { waybill },
             data: orderData,
@@ -301,6 +351,13 @@ export class OrderService {
           results.updated++;
           results.createdOrders.push(updated);
         } else {
+          // نتيجة مالية عند الإنشاء تتطلب مندوبا مسؤولا — وإلا يُتخطى بخطأ واضح
+          try {
+            applyDeliveredBySnapshot(orderData as Record<string, unknown>, null, waybill);
+          } catch (e) {
+            results.errors.push(e instanceof Error ? e.message : `فشل في ${waybill}`);
+            continue;
+          }
           const created = await prisma.order.create({
             data: {
               ...orderData,
@@ -363,6 +420,11 @@ export class OrderService {
     if (existing?.settlementId) {
       assertSettledEditable(data as Record<string, unknown>, existing.waybill);
     }
+    applyDeliveredBySnapshot(
+      data as Record<string, unknown>,
+      existing ? { courierId: existing.courierId, courierName: existing.courierName } : null,
+      existing?.waybill || id
+    );
     const order = await prisma.order.update({
       where: { id },
       data,
@@ -404,10 +466,39 @@ export class OrderService {
         );
       }
     }
-    const result = await prisma.order.updateMany({
-      where: { id: { in: orderIds } },
-      data,
-    });
+    // التحول الجماعي إلى نتيجة مالية يتطلب لقطة مسلِّم لكل أوردر على حدة
+    const snapStatus = scalarOf((data as Record<string, unknown>).status);
+    const needsSnapshot =
+      snapStatus !== undefined && COURIER_REQUIRED_STATUSES.has(String(snapStatus));
+    let result = { count: 0 };
+    if (needsSnapshot) {
+      const targets = await prisma.order.findMany({
+        where: { id: { in: orderIds } },
+        select: { id: true, waybill: true, courierId: true, courierName: true },
+      });
+      result = await prisma.$transaction(async tx => {
+        let count = 0;
+        for (const t of targets) {
+          const row: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+          applyDeliveredBySnapshot(
+            row,
+            { courierId: t.courierId, courierName: t.courierName },
+            t.waybill
+          );
+          await tx.order.update({
+            where: { id: t.id },
+            data: row as Prisma.OrderUpdateInput,
+          });
+          count += 1;
+        }
+        return { count };
+      });
+    } else {
+      result = await prisma.order.updateMany({
+        where: { id: { in: orderIds } },
+        data,
+      });
+    }
     if (result.count > 0) {
       const change = this.describeOrderChange(null, data);
       if (change) {

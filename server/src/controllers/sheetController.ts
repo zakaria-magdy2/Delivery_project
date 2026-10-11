@@ -24,12 +24,12 @@ export class SheetController {
     const byName = await prisma.courier.findFirst({ where: { name: courierName } });
     if (byName) return byName.id;
 
+    // العمولة الافتراضية من Prisma schema (@default) — لا قيم مثبتة هنا
     const createdCour = await prisma.courier.create({
       data: {
         name: courierName || 'مندوب عام',
         phone: '01000000000',
         zone: zone || 'العامة',
-        commission: 20,
       },
     });
     return createdCour.id;

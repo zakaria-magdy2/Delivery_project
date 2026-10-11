@@ -1,6 +1,11 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import type { OrderItem, SheetItem, CourierItem } from '../../types';
-import { canUpdateStatus, getOkCourierBlockReason, hasUpdateHistory } from '../../services/dataRepository';
+import {
+  canUpdateStatus,
+  getOkCourierBlockReason,
+  getCrCourierBlockReason,
+  hasUpdateHistory,
+} from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
 import { STATUS_COLORS, STATUS_LETTERS } from '../../utils/orderStatus';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
@@ -158,6 +163,17 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
         setFeedback({
           type: 'error',
           text: getOkCourierBlockReason(missingCourier) || 'الأوكيه يشترط وجود مندوب على الأوردر',
+        });
+        playBeep('error');
+        return;
+      }
+    }
+    if (targetStatus() === 'CR') {
+      const missingCourier = selectedList.find(o => getCrCourierBlockReason(o));
+      if (missingCourier) {
+        setFeedback({
+          type: 'error',
+          text: getCrCourierBlockReason(missingCourier) || 'الـCR يشترط وجود مندوب مسؤول على الأوردر',
         });
         playBeep('error');
         return;

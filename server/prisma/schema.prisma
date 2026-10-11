@@ -153,6 +153,10 @@ model Order {
   courierId           String?
   courierName         String?
   courierCommission   Float?
+  // المندوب المسلِّم الفعلي لحظة النتيجة المالية (OK/CR) — لقطة لا تتحرك مع إعادة التعيين اللاحقة.
+  // تُملأ تلقائيا عند التحول إلى OK/CR، وتُستخدم في إسناد العمولات بدلا من المندوب الحالي.
+  deliveredByCourierId   String?
+  deliveredByCourierName String?
   shippingDate        DateTime
   holdReason          String?
   postponedUntil      DateTime?
@@ -208,6 +212,9 @@ model Settlement {
   closedBy                String?
   closedAt                DateTime @default(now())
   createdAt               DateTime @default(now())
+  // نسخة القواعد المالية: 'v2' = القواعد النهائية (CR مولدة للعمولات).
+  // السجلات القديمة NULL = legacy v1 — تُحفظ وتُعرض كما هي ولا تُعاد حسابها أبدا.
+  rulesVersion            String?
 
   // النطاق المالي (شيت + شركة) فريد على مستوى القاعدة عبر فهرس NULL-safe
   // في migration مخصص — UNIQUE(sheetNumber, companyId) وحده لا يمنع تكرار NULL في Postgres

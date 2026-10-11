@@ -35,11 +35,12 @@ export const schemas = {
   }),
   
   // Company
+  // المصدر الوحيد للقيمة الافتراضية هو Prisma schema (@default) — لا تكرار للقيم هنا
   companyCreate: z.object({
     name: z.string().min(2).max(100),
     code: z.string().max(20).optional(),
     phone: z.string().max(20).optional(),
-    commission: z.number().nonnegative().default(0),
+    commission: z.number().nonnegative().optional(),
     notes: z.string().optional(),
   }),
   
@@ -52,11 +53,12 @@ export const schemas = {
   }),
   
   // Courier
+  // المصدر الوحيد للقيمة الافتراضية هو Prisma schema (@default) — لا تكرار للقيم هنا
   courierCreate: z.object({
     name: z.string().min(2).max(100),
     phone: z.string().min(10).max(20),
     zone: z.string().min(1).max(50),
-    commission: z.number().nonnegative().default(20),
+    commission: z.number().nonnegative().optional(),
   }),
   
   courierUpdate: z.object({
@@ -164,6 +166,15 @@ export const schemas = {
       'CANCEL_SHIPMENT',
     ]),
     notes: z.string().max(500).optional(),
+  }),
+
+  // Accounting / performance date-range report (Egypt business timezone, YYYY-MM-DD)
+  reportRange: z.object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    companyId: z.string().optional(),
+    companyName: z.string().max(100).optional(),
+    sheetNumber: z.string().max(50).optional(),
   }),
 
   // Company settlement scope (sheet view and company view)

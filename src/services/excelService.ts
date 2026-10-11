@@ -1,6 +1,7 @@
 // خدمة تصدير واستيراد الإكسيل — تستخدم مكتبة exceljs الآمنة
 import ExcelJS from 'exceljs';
-import type { OrderItem } from '../types';
+import type { OrderItem, CompanyItem, CourierItem } from '../types';
+import { computeOrderFinance } from './finance';
 import { getTodayDateStr } from '../utils/dateUtils';
 import { playBeep } from './soundService';
 import { logger } from '../utils/logger';
@@ -115,12 +116,13 @@ export const exportReturnsToExcel = async (orders: OrderItem[], title: string): 
   }
 };
 
-// شيت تقفيل حسابات الشركة (الأوردرات اللي حسابها اتقفل — متسلمة كلي/جزئي/شحن)
+// شيت تقفيل حسابات الشركة — كل القيم من الخدمة المالية المركزية (finance.ts).
+// لا clamp للسالب، وCR مولدة للعمولات حسب القواعد النهائية.
 export const exportSettlementToExcel = async (
   orders: OrderItem[],
-  couriersFees: Map<string, number>,
-  title: string,
-  companyFees?: Map<string, number>
+  companies: CompanyItem[],
+  couriers: CourierItem[],
+  title: string
 ): Promise<boolean> => {
   try {
     if (!orders || orders.length === 0) {
@@ -129,23 +131,22 @@ export const exportSettlementToExcel = async (
     }
 
     const dataToExport = orders.map((o, idx) => {
-      const comm = couriersFees.get(o.id) ?? 0;
-      const collected = o.collectedAmount ?? 0;
-      const companyComm = companyFees?.get(o.id) ?? (Number(o.companyCommission) || 0);
-      const merchantPayable = Math.max(0, collected - companyComm);
+      const f = computeOrderFinance(o, companies, couriers);
 
       return {
         م: idx + 1,
         'كود البوليصة': o.waybill,
         'اسم العميل': o.customerName,
         'رقم الهاتف': o.phone,
-        المندوب: o.courierName || '',
+        المندوب: f.attributedCourierName,
         'السعر المطلوب (COD)': o.codAmount,
-        'المبلغ المحصل من العميل': collected,
-        'عمولة المندوب': comm,
-        'عمولة الشركة': companyComm,
-        'صافي مستحق الشركة': merchantPayable,
+        'المبلغ المحصل من العميل': f.collected,
+        'عمولة المندوب': f.courierCommission,
+        'عمولة الشركة': f.companyCommission,
+        'صافي مستحق الشركة': f.companyDue,
         الحالة: o.status,
+        النتيجة: f.outcome,
+        'سبب الإدراج': f.inclusionReason,
         شيت: o.sheetNumber ? `شيت ${o.sheetNumber}` : '',
         'تاريخ التسليم': o.deliveredAt || o.shippingDate || '',
       };
