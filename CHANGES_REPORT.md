@@ -168,6 +168,140 @@ if (okUpdated.count + crUpdated.count !== ids.length) {
 
 ### أثر السلوك / قرارات
 - **القراءة بقيت خارج الـtransaction** (حسب المسموح في البند) — فحص العدد داخلها هو الضمان، مع بقاء فهرس `settlements_scope_key` كحارس سباق إضافي.
-- الكنترولر كان سيحوّل الخطأ الجديد لـ400 — أُضيف تمرير `AppError` ليصل 409/Kود للفرونت.
-- الفرونت: رسالة السيرفر كانت تصل أ
-...[truncated 1859 chars]
+- الكنترولر كان سيحوّل الخطأ الجديد لـ400 — أُضيف تمرير `AppError` ليصل 409/الكود للفرونت.
+- الفرونت: رسالة السيرفر كانت تصل أصلا عبر `serverCloseSettlement` (تُرمى كما هي) — أُضيف فقط تحديث المعاينة بعد الفشل.
+
+## أسئلة مفتوحة (الدفعة 1)
+
+1. هل `auditService.ts` (نسخته الخاصة من قراءة IP من الهيدر) مطلوب توحيده مع المصدر الجديد رغم أنه للسجلات فقط؟
+2. لا يوجد أي كود لتعطيل مستخدم أو تغيير دوره — هل هذا مقصود (الإدارة المباشرة من القاعدة) أم مطلوب API؟
+3. ما قيمة `TRUST_PROXY_HOPS` الصحيحة لبيئة الإنتاج (عدد البروكسيات الموثوقة)؟
+4. هل مهلة كاش المستخدم (60 ثانية) مقبولة لانتشار التعطيل، أم تُخفّض؟
+5. سلوك Late-OK الموثق (يظهر في المعاينة ويُرفض تقفيله): هل هو المقبول أم المطلوب إخفاؤه/السماح بسجل ثانٍ؟
+
+---
+
+# الدفعة 2 (على نفس الفرع `security-hardening`)
+
+## البند 1 (دفعة 2) — استثناء loopback عبر getClientIp
+
+### الملفات
+- `server/src/middleware/loginProtection.ts` — الاستثناء أصبح `isLoopbackSocketAddress(ip)` حيث `ip = getClientIp(req)` (أي `req.ip` بعد trust proxy) بدل `req.socket.remoteAddress` الخام.
+- `server/src/middleware/loginProtection.test.ts` — تحديث اختبار (ب) + اختبار جديد.
+
+### قبل / بعد
+```ts
+// قبل: socket خام — بروكسي على نفس الجهاز يجعل كل العملاء loopback فيُعفى الجميع.
+if (isLoopbackSocketAddress(req.socket.remoteAddress)) return next();
+// بعد: بعد trust proxy — مع hops=0 يساوي الـsocket، ومع بروكسي موثوق يعكس العميل.
+const ip = getClientIp(req);
+if (isLoopbackSocketAddress(ip)) return next();
+```
+
+### الاختبارات
+- تحديث `(b)`: الإعفاء عبر `getClientIp` (req.ip) بدلا من الـsocket.
+- جديد: `same-machine proxy: loopback socket but external req.ip is NOT exempted` — سوكت محلي + `req.ip` خارجي (XFF موثوق) → 429 بعد 10 محاولات، بلا إعفاء.
+
+### الأثر
+- نشر Docker محلي (بروكسي/حاوية على نفس الجهاز) لم يعد يعفي كل العملاء تلقائيا — حسب `TRUST_PROXY_HOPS` المضبوط.
+
+## البند 2 (دفعة 2) — توحيد NODE_ENV
+
+### الملفات
+- `server/src/config/env.ts` — جديد (leaf بلا imports): `nodeEnv` (`|| 'production'` — الفاضي إنتاج)، `isProduction`، `allowDevSecrets`، `isDevelopment`.
+- `server/src/config/env.test.ts` — جديد (3 اختبارات باستيراد ديناميكي، منها `NODE_ENV=''` → production).
+- المتغيرة لاستخدامها: `config/index.ts` (يستورد منها)، `middleware/loginProtection.ts` (allowDevSecrets)، `middleware/https.ts` (!isProduction)، `app.ts` (3 مواضع: حد المصادقة + تخطي المحددين)، `middleware/errorHandler.ts` (isProd)، `config/logger.ts` (3 مواضع)، `config/database.ts` (مستوى سجل Prisma عبر nodeEnv).
+- `server/prisma`: صفر نتائج لـNODE_ENV — لا شيء هناك.
+- `loginProtection.test.ts`: اختبارات الـmiddleware أصبحت باستيراد ديناميكي مع `NODE_ENV=production` (لأن القيمة تُقرأ لحظة الاستيراد).
+
+### الأثر
+- سلوك متطابق للقيم الحالية؛ الفارق: أي كود مستقبلي يقرأ من المصدر الموحد. `database.ts` حافظ على معناه الدقيق (سجل مطوّل في development فقط).
+- ملاحظة: اختبارات الـmiddleware التي تبدل `NODE_ENV` تستعيد القيمة + `vi.resetModules()` حتى لا تتسرب لملفات أخرى.
+
+## البند 3 (دفعة 2) — إعادة قراءة اللقطة داخل معاملة التقفيل
+
+### الملفات
+- `server/src/services/settlementService.ts` — لقطة `Snapshot` (12 حقلا) + إعادة قراءة `tx.order.findMany` لكل شيت + مقارنة حقل بحقل → نفس `AppError` 409 `STALE_PREVIEW`.
+- `server/src/__tests__/api.test.ts` — اختبار جديد (انظر أدناه).
+
+### قبل / بعد
+```ts
+// قبل: فحص عدد الصفوف المحدّثة فقط (يلتقط تغير الحالة/التسوية).
+// بعد: + إعادة قراءة status/collectedAmount/codAmount/deliveredBy*/companyCommission/
+// courierCommission/companyId/companyName/courierId/settlementId ومقارنتها باللقطة —
+// أي اختلاف مالي (حتى مع بقاء OK) يُجهض قبل إنشاء السجل.
+// updatedAt عمدا خارج المقارنة حتى لا تُرفض العملية بسبب تعديل وصفي (ملاحظات).
+```
+
+### الاختبارات
+- جديد: `changed collectedAmount between read and write aborts with 409 STALE_PREVIEW` — يقلب `collectedAmount` (مع بقاء OK) بين القراءة والكتابة عبر spy → يتوقع 409 + الكود + صفر سجلات + بقاء الأوردر الآخر OK غير متقفل.
+
+### الأثر
+- القراءة الأولى بقيت خارج المعاملة (حسب المسموح) — الفحص الداخلي + فحص العدد + الفهرس الفريد ثلاث طبقات.
+- أثر جانبي مكتشف ومُعالج: اختبار التزامن القديم أصبح كود الخاسر فيه سباقيا (`ALREADY_SETTLED` أو `STALE_PREVIEW`) — عُدّل ليقبل الكودين مع بقاء ضمان "سجل واحد بالضبط".
+
+## البند 4 (دفعة 2) — توكنات جديدة بعد تغيير الباسورد
+
+### الملفات
+- `server/src/services/authService.ts` — `updateProfile` ترجع `{ user, tokens? }` (التوكنات فقط عند تغيير الباسورد، بالنسخة الجديدة + تثبيت jti).
+- `server/src/controllers/authController.ts` — نفس شكل `{ data: user }` القديم + `tokens` عند وجودها (الاختبار القديم لم ينكسر).
+- `src/services/apiClient.ts` — دالة `updateProfile` تخزن التوكنات الجديدة والمستخدم عند وجودها.
+- `server/src/__tests__/api.test.ts` — اختبار `password change returns fresh tokens that work immediately`.
+- `src/services/__tests__/apiClient.test.ts` — جديد (اختباران: تخزين التوكنات الجديدة / بقاء القديمة عند غيابها).
+
+### قبل / بعد
+```ts
+// قبل: تغيير الباسورد يقتل الجلسة (التوكنان القديمان ميتان) → خروج إجباري.
+// بعد: الاستجابة تحمل access+refresh جديدين يعملان فورا (version=1)، والقديمان ميتان.
+```
+
+### الأثر
+- لم يكن للفرونت أي استدعاء لتعديل الملف أصلا — أُضيفت الدالة للعميل بلا تغيير UI (جاهزة للربط).
+
+## البند 5 (دفعة 2) — إجبار HTTPS بلا redirect loop
+
+### الملفات
+- `server/src/middleware/https.ts` — `getTrustProxyHops()` مصدّرة + منطق جديد + `trustProxy` يستخدمها.
+- `server/src/middleware/https.test.ts` — جديد (7 اختبارات).
+
+### قبل / بعد
+```ts
+// قبل: يقرأ x-forwarded-proto دائما — مع hops=0 وبروكسي ينهي TLS: loop أبدي.
+// بعد:
+// - hops=0: يتجاهل هيدرز التوجيه (غير موثوقة)؛ secure مباشر → يمر؛
+//   أدلة بروكسي موجودة → يمر بلا redirect (منع loop)؛ http مباشر بلا أدلة → 301.
+// - hops>0: req.secure (يحترم البروكسي الموثوق) يقرر — آمن.
+// - الإعفاء المحلي/الخاص كما هو.
+```
+
+### الاختبارات (7)
+تخطي خارج الإنتاج — hops=0: redirect للمباشر، ولا redirect مع أدلة بروكسي، ومرور للـhttps المباشر — hops=1: مرور للآمن وredirect لغيره — إعفاء localhost/الخاص — `trustProxy` تطبق القيم وغير الصالح → 0.
+
+### الأثر
+- نشر ينهي TLS عند بروكسي **يجب** أن يضبط `TRUST_PROXY_HOPS>0` وإلا لن يُجبر HTTPS للطلبات الموجّهة (fail-open موثق لمنع الـloop). مع hops مضبوط والبروكسي يمسح هيدرز العميل: الإجبار يعمل صح.
+
+## أرقام الدفعة 2 (قبل/بعد)
+
+| | قبل الدفعة 2 | بعد الدفعة 2 |
+|---|---|---|
+| سيرفر | 115/115 (5 ملفات) | **128/128** (6 ملفات: +13) |
+| فرونت | 49/49 (2 ملفات) | **51/51** (3 ملفات: +2) |
+| typecheck سيرفر | نظيف | نظيف |
+| typecheck فرونت | نظيف | نظيف |
+| lint فرونت | 0 أخطاء / 14 تحذيرا | 0 أخطاء / 14 تحذيرا |
+
+الاختبارات الجديدة (13 سيرفر + 2 فرونت): proxy-loopback (1)، env (3)، collectedAmount-drift (1)، توكنات تغيير الباسورد (1 سيرفر)، https (7)، تخزين عميل الفرونت (2).
+
+## `git diff --stat` (الدفعة 2)
+
+البنود الخمسة في commits منفصلة على `security-hardening` (انظر `git log`). إجمالي الدفعة 2: ~15 ملفا (4 ملفات اختبار جديدة + كود). للإحصاء الدقيق: `git diff master..HEAD --stat`.
+
+## متغيرات البيئة (الدفعة 2 — لا جديد)
+
+لا متغيرات جديدة. تأكيد سلوك القائم: `NODE_ENV=''` = إنتاج، و`TRUST_PROXY_HOPS` تتحكم في `req.ip` (وبالتالي في الإعفاء المحلي والإجبار).
+
+## أسئلة مفتوحة (تضاف للسابقة)
+
+6. نشر TLS-terminating proxy مع `TRUST_PROXY_HOPS=0`: الإجبار يمرر الطلبات الموجّهة بلا redirect (fail-open موثق) — هل تقبل بهذا أم تُجبر hops>0 في الإنتاج؟
+7. تحديث الملف في الفرونت لا يستدعي `updateProfile` من أي شاشة بعد — هل تريد ربطها بشاشة (مثلا الملف الشخصي) أم تُترك API جاهزا؟
+8. فحص STALE_PREVIEW يقارن 12 حقلا ماليا ويتجاهل `updatedAt` عمدا — هل تريد إدراجه (أي تعديل أثناء التقفيل يُجهض) أم الإبقاء على التسامح مع التعديلات الوصفية؟
