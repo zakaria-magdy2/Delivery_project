@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { isProduction } from '../config/env';
 
 // Trust proxy (for reverse proxies like nginx, Cloudflare)
 // عدد القفزات الموثوقة من TRUST_PROXY_HOPS (الافتراضي 0 = لا ثقة بأي بروكسي).
@@ -13,8 +14,8 @@ export function trustProxy(req: Request, _res: Response, next: NextFunction) {
 
 // Force HTTPS in production (when behind a reverse proxy)
 export function httpsEnforcement(req: Request, res: Response, next: NextFunction) {
-  // Skip in development or test
-  if (process.env.NODE_ENV !== 'production') {
+  // Skip unless explicitly production
+  if (!isProduction) {
     return next();
   }
 

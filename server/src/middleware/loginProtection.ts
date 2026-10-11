@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../config/logger';
+import { allowDevSecrets } from '../config/env';
 
 interface LoginAttempt {
   count: number;
@@ -115,7 +116,7 @@ export function isLoginBlocked(ip: string, username: string): boolean {
 
 export function loginBlockMiddleware(req: Request, res: Response, next: NextFunction) {
   // التخطي الكامل للتطوير والاختبار فقط — أي قيمة أخرى تعني التفعيل
-  if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') {
+  if (allowDevSecrets) {
     return next();
   }
 

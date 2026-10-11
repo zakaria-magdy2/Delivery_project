@@ -2,8 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { AppError } from '../utils/errors';
 import { logger } from '../config/logger';
+import { isProduction } from '../config/env';
 
-const isProd = process.env.NODE_ENV === 'production';
+const isProd = isProduction;
 
 // Async handler wrapper to catch async errors
 export const asyncHandler = (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) => {

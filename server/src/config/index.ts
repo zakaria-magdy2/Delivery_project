@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import path from 'path';
 import { logger } from './logger';
+import { nodeEnv, allowDevSecrets } from './env';
 
 // Load .env from server root
 const dotenvResult = require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
@@ -12,8 +13,6 @@ if (dotenvResult.error) {
 // ONLY when NODE_ENV is explicitly 'development' or 'test'. Anything else must
 // provide real secrets, otherwise the server refuses to boot instead of signing
 // tokens with a publicly known key.
-const nodeEnv = process.env.NODE_ENV ?? 'production';
-const allowDevSecrets = nodeEnv === 'development' || nodeEnv === 'test';
 
 // In dev: use fixed fallback secrets so tokens survive server restarts
 const DEV_JWT_SECRET = 'dev-secret-key-change-in-production-2026';

@@ -1,4 +1,5 @@
 import winston from 'winston';
+import { isProduction } from './env';
 
 const { combine, timestamp, printf, colorize, json } = winston.format;
 
@@ -22,15 +23,15 @@ const developmentFormat = combine(
 );
 
 export const logger = winston.createLogger({
-  level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
-  format: process.env.NODE_ENV === 'production' ? productionFormat : developmentFormat,
+  level: isProduction ? 'info' : 'debug',
+  format: isProduction ? productionFormat : developmentFormat,
   defaultMeta: { service: 'express-logistics' },
   transports: [
     // Console transport
     new winston.transports.Console(),
 
     // File transport for errors (production only)
-    ...(process.env.NODE_ENV === 'production'
+    ...(isProduction
       ? [
           new winston.transports.File({
             filename: 'logs/error.log',

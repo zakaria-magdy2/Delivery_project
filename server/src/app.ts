@@ -7,6 +7,7 @@ import { config } from './config';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { loginBlockMiddleware } from './middleware/loginProtection';
 import { httpsEnforcement, trustProxy } from './middleware/https';
+import { isProduction } from './config/env';
 import routes from './routes';
 
 const app = express();
@@ -50,13 +51,13 @@ app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 // Rate limit for auth endpoints
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'production' ? 100 : 1000,
+  max: isProduction ? 100 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: 'تم تجاوز الحد المسموح لمحاولة تسجيل الدخول' },
   skip: (req) => {
     const ip = req.ip || req.socket.remoteAddress || '';
-    return ip === '127.0.0.1' || ip === '::1' || ip.includes('localhost') || process.env.NODE_ENV !== 'production';
+    return ip === '127.0.0.1' || ip === '::1' || ip.includes('localhost') || !isProduction;
   },
 });
 app.use('/api/auth/login', authLimiter, loginBlockMiddleware);
@@ -77,7 +78,7 @@ const globalLimiter = rateLimit({
       ip === '127.0.0.1' ||
       ip === '::1' ||
       ip.includes('localhost') ||
-      process.env.NODE_ENV !== 'production'
+      !isProduction
     );
   },
 });
