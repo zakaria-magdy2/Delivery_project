@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import type { Prisma } from '@prisma/client';
@@ -216,6 +216,28 @@ describe('Auth Endpoints', () => {
       .post('/api/auth/login')
       .send({ name: uname, password: 'newpass123' });
     expect(relogin.status).toBe(200);
+  });
+
+  it('database failure in auth middleware returns 500, not 401', async () => {
+    // Fresh user so the user cache cannot mask the DB failure
+    const uname = `dberruser${Date.now()}`;
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: uname, password: 'user12345' });
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ name: uname, password: 'user12345' });
+    const token = loginRes.body.tokens.accessToken;
+
+    const spy = vi.spyOn(prisma.user, 'findUnique').mockRejectedValueOnce(new Error('DB down'));
+    const res = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`);
+    spy.mockRestore();
+
+    expect(res.status).toBe(500);
+    expect(res.body.success).toBe(false);
   });
 
   it('old access token returns 401 after refresh-token theft detection', async () => {

@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { prisma } from '../config/database';
+import { AppError } from '../utils/errors';
 
 // Extend Request type to include user
 declare global {
@@ -69,7 +70,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new Error('غير مصرح - لا يوجد توكن');
+      throw new AppError('غير مصرح - لا يوجد توكن', 401, 'UNAUTHORIZED');
     }
 
     const token = authHeader.split(' ')[1];
@@ -86,31 +87,46 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
 
     // Reject refresh tokens used as access tokens
     if (decoded.type === 'refresh') {
-      throw new Error('توكن غير صالح');
+      throw new AppError('توكن غير صالح', 401, 'UNAUTHORIZED');
     }
 
     // Verify user still exists and is active (cached)
     const user = await getCachedUser(decoded.id);
 
     if (!user) {
-      throw new Error('المستخدم غير موجود أو غير نشط');
+      throw new AppError('المستخدم غير موجود أو غير نشط', 401, 'UNAUTHORIZED');
     }
 
     // Access tokens die on password change / refresh-theft: any version
     // mismatch — or a token carrying no version at all — is rejected.
     if (decoded.tokenVersion === undefined || decoded.tokenVersion !== user.tokenVersion) {
-      throw new Error('توكن غير صالح');
+      throw new AppError('توكن غير صالح', 401, 'UNAUTHORIZED');
     }
 
     req.user = user;
 
     next();
   } catch (error) {
-    res.status(401).json({
-      success: false,
-      error: error instanceof Error ? error.message : 'غير مصرح',
-      code: 'UNAUTHORIZED'
-    });
+    // Auth failures keep the exact 401 shape the frontend relies on.
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+      });
+    }
+    // Invalid/expired JWT — generic message, no details leaked.
+    // (TokenExpiredError extends JsonWebTokenError, so one check covers both.)
+    if (error instanceof jwt.JsonWebTokenError) {
+      return res.status(401).json({
+        success: false,
+        error: 'توكن غير صالح',
+        code: 'UNAUTHORIZED',
+      });
+    }
+    // Anything else (Prisma/DB, programming errors) is NOT an auth failure —
+    // forward to errorHandler for a 500 without leaking internals.
+    return next(error);
   }
 };
 
