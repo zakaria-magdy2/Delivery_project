@@ -119,12 +119,15 @@ export function loginBlockMiddleware(req: Request, res: Response, next: NextFunc
     return next();
   }
 
-  // استثناء الحلقة المحلية من الـ socket الفعلي فقط — الهيدرز لا تُقرأ هنا
-  if (isLoopbackSocketAddress(req.socket.remoteAddress)) {
+  // استثناء الحلقة المحلية يُحسب من getClientIp (أي req.ip بعد trust proxy)،
+  // لا من الـ socket الخام: بروكسي على نفس الجهاز يجعل كل العملاء loopback
+  // على مستوى الـ socket، فيُعفى الجميع خطأ. مع TRUST_PROXY_HOPS=0 يساوي
+  // req.ip عنوان الـ socket فعليا، ومع بروكسي موثوق يعكس العميل الحقيقي.
+  const ip = getClientIp(req);
+  if (isLoopbackSocketAddress(ip)) {
     return next();
   }
 
-  const ip = getClientIp(req);
   const username = (req.body as unknown as { name?: string } | undefined)?.name || 'unknown';
 
   if (isLoginBlocked(ip, username)) {

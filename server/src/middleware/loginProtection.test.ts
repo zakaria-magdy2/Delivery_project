@@ -97,16 +97,21 @@ describe('loginProtection hardening', () => {
       clearFailedLogins('10.0.0.5', user);
     });
 
-    it('(b) header 127.0.0.1 does not bypass; real loopback socket does', () => {
+    it('(b) header 127.0.0.1 does not bypass; loopback via getClientIp does', () => {
       const user = `hdr-${tag}`;
       for (let i = 0; i < 10; i++) {
         recordFailedLogin('10.0.0.9', user);
       }
-      // spoofed loopback header, real socket is remote → still blocked
+      // spoofed loopback header, resolved client is remote → still blocked
       const res = mockRes();
       let nextCalled = false;
       loginBlockMiddleware(
-        mockReq({ bodyName: user, headers: { 'x-forwarded-for': '127.0.0.1' }, socketAddress: '10.0.0.9' }),
+        mockReq({
+          bodyName: user,
+          headers: { 'x-forwarded-for': '127.0.0.1' },
+          socketAddress: '10.0.0.9',
+          ip: '10.0.0.9',
+        }),
         res,
         () => {
           nextCalled = true;
@@ -116,17 +121,44 @@ describe('loginProtection hardening', () => {
       expect(res.statusCode).toBe(429);
       clearFailedLogins('10.0.0.9', user);
 
-      // real loopback socket → bypass regardless of headers
+      // loopback resolved through getClientIp (req.ip) → bypass regardless of headers
       const res2 = mockRes();
       let nextCalled2 = false;
       loginBlockMiddleware(
-        mockReq({ bodyName: `other-${tag}`, headers: {}, socketAddress: '127.0.0.1' }),
+        mockReq({ bodyName: `other-${tag}`, headers: {}, socketAddress: '127.0.0.1', ip: '127.0.0.1' }),
         res2,
         () => {
           nextCalled2 = true;
         }
       );
       expect(nextCalled2).toBe(true);
+    });
+
+    it('same-machine proxy: loopback socket but external req.ip is NOT exempted', () => {
+      // trust proxy مفعّل والـXFF الموثوق يحمل عميلا خارجيا — الـsocket حلقة محلية
+      // لكن req.ip (بعد trust proxy) خارجي → يُطبق الحظر ولا إعفاء.
+      const user = `proxy-${tag}`;
+      for (let i = 0; i < 10; i++) {
+        recordFailedLogin('198.51.100.23', user);
+      }
+      const res = mockRes();
+      let nextCalled = false;
+      loginBlockMiddleware(
+        mockReq({
+          bodyName: user,
+          headers: { 'x-forwarded-for': '198.51.100.23' },
+          socketAddress: '127.0.0.1',
+          ip: '198.51.100.23',
+        }),
+        res,
+        () => {
+          nextCalled = true;
+        }
+      );
+      expect(nextCalled).toBe(false);
+      expect(res.statusCode).toBe(429);
+      expect((res.payload as { code: string }).code).toBe('ACCOUNT_LOCKED');
+      clearFailedLogins('198.51.100.23', user);
     });
 
     it('(c) username is normalized in block/clear checks', () => {
