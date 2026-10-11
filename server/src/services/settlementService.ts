@@ -1,5 +1,6 @@
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
+import { AppError } from '../utils/errors';
 import {
   computeOrderFinance,
   aggregateCompanyFinance,
@@ -404,15 +405,25 @@ export class SettlementService {
 
         const ids = block.orderIds;
         // يُحفظ أصل الحالة (OK/CR) في previousStatus حتى لا يضيع مصدر الأوردر —
-        // يلزم للإرجاع الفيزيائي اللاحق (CR متقفل) وللتدقيق دون المساس باللقطة المالية
-        await tx.order.updateMany({
-          where: { id: { in: ids }, status: 'OK' },
+        // يلزم للإرجاع الفيزيائي اللاحق (CR متقفل) وللتدقيق دون المساس باللقطة المالية.
+        // شرط settlementId:null + فحص العدد: لو تغيرت حالة أوردر (أو اتقفل في عملية
+        // متزامنة) بين القراءة والكتابة، لا يُحتسب في السجل ولا يُترك نصفه — تُرفض
+        // العملية كلها وتتراجع المعاملة.
+        const okUpdated = await tx.order.updateMany({
+          where: { id: { in: ids }, status: 'OK', settlementId: null },
           data: { status: 'COLLECTED', settlementId: record.id, previousStatus: 'OK' },
         });
-        await tx.order.updateMany({
-          where: { id: { in: ids }, status: 'CR' },
+        const crUpdated = await tx.order.updateMany({
+          where: { id: { in: ids }, status: 'CR', settlementId: null },
           data: { status: 'COLLECTED', settlementId: record.id, previousStatus: 'CR' },
         });
+        if (okUpdated.count + crUpdated.count !== ids.length) {
+          throw new AppError(
+            'تغيّرت حالة أوردرات أثناء التقفيل — أعد المعاينة',
+            409,
+            'STALE_PREVIEW'
+          );
+        }
         await tx.timelineEvent.createMany({
           data: ids.map(orderId => ({
             orderId,

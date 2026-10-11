@@ -3,6 +3,7 @@ import { settlementService } from '../services/settlementService';
 import { schemas } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 import { auditFromReq } from '../services/auditService';
+import { AppError } from '../utils/errors';
 
 function resolveSheets(data: { sheetNumber?: string; sheetNumbers?: string[] }): string[] {
   const list = [...(data.sheetNumbers || [])];
@@ -43,6 +44,11 @@ export class SettlementController {
       });
       res.status(201).json({ success: true, ...result, message: 'تم تقفيل حساب الشركة بنجاح' });
     } catch (err) {
+      // أخطاء الشغل المهيكلة (مثل STALE_PREVIEW) تمر بحالتها وكودها كما هي
+      if (err instanceof AppError) {
+        res.status(err.statusCode).json({ success: false, error: err.message, code: err.code });
+        return;
+      }
       const message = err instanceof Error ? err.message : 'فشل التقفيل';
       // سباق تقفيل متزامن: قيد القاعدة الفريد يرفض الثاني — يُترجم لنفس كود التكرار
       const isUniqueViolation =

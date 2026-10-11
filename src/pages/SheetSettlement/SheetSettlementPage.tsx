@@ -156,6 +156,14 @@ export const SheetSettlementPage: React.FC<SheetSettlementPageProps> = ({
         type: 'error',
         text: `فشل التقفيل: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`,
       });
+      // تحديث المعاينة بعد الفشل أيضا حتى تعكس الحالة الفعلية (مثال: تقفيل جزئي متزامن)
+      if (mode === 'sheet' && loadedSheet) {
+        const res = await onPreviewSettlement({ sheetNumber: loadedSheet });
+        setPreview(res);
+      } else if (mode === 'company' && selectedCompanyId) {
+        const res = await onPreviewSettlement({ companyId: selectedCompanyId });
+        setPreview(res);
+      }
     } finally {
       setIsClosing(false);
     }
