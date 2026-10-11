@@ -1842,6 +1842,59 @@ describe('Financial Hardening (audit fixes)', () => {
     await prisma.courier.delete({ where: { id: cu.id } });
   });
 
+  // NOTE (item 6 — documents known behavior, no behavior change):
+  // An order that becomes OK *after* its (sheet, company) scope was already
+  // settled still shows up in preview (it is eligible and unsettled), but
+  // close() refuses with ALREADY_SETTLED because the scope record exists.
+  it('[known behavior] late-OK order in settled scope previews but close refuses as already-settled', async () => {
+    const co = await mkCompany('HDCoL6', 25);
+    const cu = await mkCourier('HDKL6', 10);
+    const s = await mkSheet('HD-L6S', cu.id, cu.name);
+    const o1 = await mkOrder('WB-HD-L61', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 400, sheetNumber: s.sheetNumber,
+    });
+    const first = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber, companyId: co.id });
+    expect(first.status).toBe(201);
+
+    // A POSTPONED order on the same sheet+company later becomes OK
+    const o2 = await mkOrder('WB-HD-L62', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'POSTPONED', sheetNumber: s.sheetNumber,
+    });
+    await prisma.order.update({ where: { id: o2.id }, data: { status: 'OK', subStatus: 'FULL', collectedAmount: 300 } });
+
+    // 1) It DOES appear in preview (eligible + unsettled)
+    const prev = await request(app)
+      .post('/api/settlements/preview')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber });
+    const ids = (prev.body.companies || []).flatMap((c: { orderIds: string[] }) => c.orderIds);
+    expect(ids).toContain(o2.id);
+
+    // 2) close() refuses: the (sheet, company) scope is already settled
+    const again = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber, companyId: co.id });
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe('ALREADY_SETTLED');
+
+    const recs = await prisma.settlement.findMany({
+      where: { sheetNumber: s.sheetNumber, companyId: co.id },
+    });
+    expect(recs).toHaveLength(1);
+
+    await prisma.order.deleteMany({ where: { id: { in: [o1.id, o2.id] } } });
+    await prisma.settlement.deleteMany({ where: { id: { in: recs.map(r => r.id) } } });
+    await prisma.sheet.delete({ where: { id: s.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
   it('stale preview during close aborts with 409 STALE_PREVIEW and no partial records', async () => {
     const co = await mkCompany('HDCoST', 25);
     const cu = await mkCourier('HDKST', 10);
