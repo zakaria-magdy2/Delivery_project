@@ -218,6 +218,49 @@ describe('Auth Endpoints', () => {
     expect(relogin.status).toBe(200);
   });
 
+  it('password change returns fresh tokens that work immediately', async () => {
+    const uname = `tokuser${Date.now()}`;
+    await request(app)
+      .post('/api/auth/register')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: uname, password: 'user12345' });
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ name: uname, password: 'user12345' });
+    const oldAccess = loginRes.body.tokens.accessToken as string;
+    const oldRefresh = loginRes.body.tokens.refreshToken as string;
+
+    const changeRes = await request(app)
+      .put('/api/auth/me')
+      .set('Authorization', `Bearer ${oldAccess}`)
+      .send({ currentPassword: 'user12345', newPassword: 'newpass123' });
+    expect(changeRes.status).toBe(200);
+    const freshTokens = changeRes.body.tokens as { accessToken: string; refreshToken: string };
+    expect(typeof freshTokens?.accessToken).toBe('string');
+    expect(typeof freshTokens?.refreshToken).toBe('string');
+    // Fresh pair carries the rotated version
+    const decoded = jwt.decode(freshTokens.accessToken) as { tokenVersion?: number } | null;
+    expect(decoded?.tokenVersion).toBe(1);
+
+    // Old pair is dead on both ends...
+    expect(
+      (await request(app).get('/api/auth/me').set('Authorization', `Bearer ${oldAccess}`)).status
+    ).toBe(401);
+    expect(
+      (await request(app).post('/api/auth/refresh').send({ refreshToken: oldRefresh })).status
+    ).toBe(401);
+
+    // ...while the fresh pair works without re-login.
+    expect(
+      (await request(app).get('/api/auth/me').set('Authorization', `Bearer ${freshTokens.accessToken}`))
+        .status
+    ).toBe(200);
+    expect(
+      (await request(app).post('/api/auth/refresh').send({ refreshToken: freshTokens.refreshToken }))
+        .status
+    ).toBe(200);
+  });
+
   it('database failure in auth middleware returns 500, not 401', async () => {
     // Fresh user so the user cache cannot mask the DB failure
     const uname = `dberruser${Date.now()}`;

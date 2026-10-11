@@ -223,11 +223,27 @@ export class AuthService {
     }
 
     const updated = await prisma.user.update({ where: { id: userId }, data: updateData });
+    const { passwordHash: _ph, ...userWithoutPassword } = updated;
+
+    // Password change kills every existing token — hand back a fresh pair so the
+    // caller session survives without forcing a re-login. No password change =
+    // no new tokens (profile-only edits keep the current session as-is).
     if (data.newPassword) {
       invalidateUserCache(userId);
+      const tokens = this.generateTokens({
+        id: updated.id,
+        name: updated.name,
+        email: updated.email || undefined,
+        role: updated.role,
+        tokenVersion: updated.tokenVersion,
+      });
+      const newJti = this.verifyRefreshToken(tokens.refreshToken)?.jti;
+      if (newJti) {
+        await this.pinRefreshJti(updated.id, newJti);
+      }
+      return { user: userWithoutPassword, tokens };
     }
-    const { passwordHash: _ph, ...userWithoutPassword } = updated;
-    return userWithoutPassword;
+    return { user: userWithoutPassword };
   }
 }
 

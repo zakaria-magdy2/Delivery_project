@@ -190,6 +190,25 @@ class ApiClient {
     return this.request<{ success: boolean; user: unknown }>('/auth/me');
   }
 
+  // Profile update — stores fresh tokens when the server rotates them
+  // (e.g. after a password change), so the session survives.
+  async updateProfile(body: unknown) {
+    const data = await this.request<{
+      success: boolean;
+      user: unknown;
+      tokens?: { accessToken: string; refreshToken: string };
+    }>('/auth/me', { method: 'PUT', body });
+    if (data.success) {
+      if (data.tokens) {
+        this.saveTokens(data.tokens.accessToken, data.tokens.refreshToken);
+      }
+      if (data.user) {
+        this.saveCurrentUser(data.user);
+      }
+    }
+    return data;
+  }
+
   logout() {
     this.clearTokens();
   }

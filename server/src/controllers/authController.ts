@@ -78,8 +78,15 @@ export class AuthController {
       return res.status(401).json({ success: false, error: 'غير مصرح' });
     }
     const data = updateProfileSchema.parse(req.body);
-    const user = await authService.updateProfile(req.user.id, data);
-    res.json({ success: true, data: user, message: 'تم تحديث الملف الشخصي' });
+    const result = await authService.updateProfile(req.user.id, data);
+    // Same shape as before ({ data: user }); fresh tokens are added ONLY on
+    // password change so the caller session survives tokenVersion rotation.
+    res.json({
+      success: true,
+      data: result.user,
+      ...('tokens' in result && result.tokens ? { tokens: result.tokens } : {}),
+      message: 'تم تحديث الملف الشخصي',
+    });
   });
 }
 
