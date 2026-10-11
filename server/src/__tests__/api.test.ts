@@ -1640,7 +1640,9 @@ describe('Financial Hardening (audit fixes)', () => {
     const sorted = [r1.status, r2.status].sort();
     expect(sorted).toEqual([201, 409]);
     const loser = r1.status === 409 ? r1 : r2;
-    expect(loser.body.code).toBe('ALREADY_SETTLED');
+    // Race-dependent: the loser is rejected either by the scope check or by the
+    // in-transaction snapshot check — both mean "already settled by the winner".
+    expect(['ALREADY_SETTLED', 'STALE_PREVIEW']).toContain(loser.body.code);
 
     const records = await prisma.settlement.findMany({
       where: { sheetNumber: s.sheetNumber, companyId: co.id },
