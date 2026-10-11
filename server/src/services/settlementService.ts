@@ -368,6 +368,41 @@ export class SettlementService {
     const records: Record<string, unknown>[] = [];
     const settledOrderIds: string[] = [];
 
+    // لقطة الحقول المالية من القراءة الأولى — يُقارن بها داخل المعاملة.
+    // (updatedAt عمدا خارج المقارنة حتى لا تُرفض العملية بسبب تعديل وصفي غير مالي)
+    type Snapshot = Pick<
+      OrderRow,
+      | 'id'
+      | 'status'
+      | 'collectedAmount'
+      | 'codAmount'
+      | 'deliveredByCourierId'
+      | 'deliveredByCourierName'
+      | 'companyCommission'
+      | 'courierCommission'
+      | 'companyId'
+      | 'companyName'
+      | 'courierId'
+      | 'settlementId'
+    >;
+    const snapOf = (o: OrderRow): Snapshot => ({
+      id: o.id,
+      status: o.status,
+      collectedAmount: o.collectedAmount,
+      codAmount: o.codAmount,
+      deliveredByCourierId: o.deliveredByCourierId,
+      deliveredByCourierName: o.deliveredByCourierName,
+      companyCommission: o.companyCommission,
+      courierCommission: o.courierCommission,
+      companyId: o.companyId,
+      companyName: o.companyName,
+      courierId: o.courierId,
+      settlementId: o.settlementId,
+    });
+    const snapshot = new Map<string, Snapshot>(orders.map(o => [o.id, snapOf(o)]));
+    const stalePreviewError = () =>
+      new AppError('تغيّرت حالة أوردرات أثناء التقفيل — أعد المعاينة', 409, 'STALE_PREVIEW');
+
     await prisma.$transaction(async tx => {
       for (const [sheetNumber, list] of bySheet) {
         const dup = await tx.settlement.findFirst({
@@ -379,6 +414,40 @@ export class SettlementService {
         });
         if (dup) {
           throw new Error(`تم تقفيل ${targetCompanyName} لشيت ${sheetNumber} من قبل — لا يمكن التقفيل مرتين`);
+        }
+
+        // إعادة قراءة الأوردرات داخل المعاملة ومقارنتها باللقطة: أي اختلاف
+        // مالي (حالة/محصل/عمولة/مسلِّم/شركة/تسوية) بين القراءة والكتابة يُجهض
+        // العملية كلها قبل إنشاء أي سجل.
+        const ids = list.map(o => o.id);
+        const fresh = await tx.order.findMany({
+          where: { id: { in: ids } },
+          select: {
+            id: true,
+            status: true,
+            collectedAmount: true,
+            codAmount: true,
+            deliveredByCourierId: true,
+            deliveredByCourierName: true,
+            companyCommission: true,
+            courierCommission: true,
+            companyId: true,
+            companyName: true,
+            courierId: true,
+            settlementId: true,
+          },
+        });
+        const freshById = new Map(fresh.map(f => [f.id, f]));
+        for (const o of list) {
+          const s = snapshot.get(o.id);
+          const f = freshById.get(o.id);
+          const changed =
+            !s ||
+            !f ||
+            (Object.keys(s) as Array<keyof Snapshot>).some(k => s[k] !== f[k]);
+          if (changed) {
+            throw stalePreviewError();
+          }
         }
 
         const block = this.buildBlock(targetCompanyId, targetCompanyName, list, companyById, courierById);
@@ -403,7 +472,6 @@ export class SettlementService {
           },
         });
 
-        const ids = block.orderIds;
         // يُحفظ أصل الحالة (OK/CR) في previousStatus حتى لا يضيع مصدر الأوردر —
         // يلزم للإرجاع الفيزيائي اللاحق (CR متقفل) وللتدقيق دون المساس باللقطة المالية.
         // شرط settlementId:null + فحص العدد: لو تغيرت حالة أوردر (أو اتقفل في عملية

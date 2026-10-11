@@ -1951,6 +1951,59 @@ describe('Financial Hardening (audit fixes)', () => {
     await prisma.courier.delete({ where: { id: cu.id } });
   });
 
+  it('changed collectedAmount between read and write aborts with 409 STALE_PREVIEW', async () => {
+    const co = await mkCompany('HDCoSV', 25);
+    const cu = await mkCourier('HDKSV', 10);
+    const s = await mkSheet('HD-SVS', cu.id, cu.name);
+    const o1 = await mkOrder('WB-HD-SV1', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 400, sheetNumber: s.sheetNumber,
+    });
+    const o2 = await mkOrder('WB-HD-SV2', {
+      companyId: co.id, companyName: co.name, courierId: cu.id, courierName: cu.name,
+      status: 'OK', subStatus: 'FULL', collectedAmount: 400, sheetNumber: s.sheetNumber,
+    });
+
+    // Flip a financial field (still OK) right after the service read, before its writes
+    const realFindMany = prisma.order.findMany.bind(prisma.order);
+    let flipped = false;
+    const spy = vi
+      .spyOn(prisma.order, 'findMany')
+      .mockImplementation(((args: unknown) => {
+        const rowsPromise = (realFindMany as (a: unknown) => Promise<Array<{ id: string }>>)(args);
+        return rowsPromise.then(async rows => {
+          if (!flipped) {
+            flipped = true;
+            await prisma.order.update({ where: { id: o2.id }, data: { collectedAmount: 401 } });
+          }
+          return rows;
+        });
+      }) as never);
+
+    const res = await request(app)
+      .post('/api/settlements/close')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sheetNumber: s.sheetNumber, companyId: co.id });
+    spy.mockRestore();
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('STALE_PREVIEW');
+
+    const records = await prisma.settlement.findMany({
+      where: { sheetNumber: s.sheetNumber, companyId: co.id },
+    });
+    expect(records).toHaveLength(0);
+
+    const survivor = await prisma.order.findUnique({ where: { id: o1.id } });
+    expect(survivor?.status).toBe('OK');
+    expect(survivor?.settlementId).toBeNull();
+
+    await prisma.order.deleteMany({ where: { id: { in: [o1.id, o2.id] } } });
+    await prisma.sheet.delete({ where: { id: s.id } });
+    await prisma.company.delete({ where: { id: co.id } });
+    await prisma.courier.delete({ where: { id: cu.id } });
+  });
+
   it('return transaction DB integrity: enums enforced, FK enforced, no delete with active return', async () => {
     // سبب غير صالح مرفوض على مستوى القاعدة
     await expect(
