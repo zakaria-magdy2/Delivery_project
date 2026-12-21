@@ -23,6 +23,9 @@ export default tseslint.config(
       // New in ESLint 10 core — our catch sites already log the original error,
       // so keep as warning instead of rewriting working throws
       'preserve-caught-error': 'warn',
+      // New in ESLint 10 core — warn only during Phase 0 safety-net pass
+      // (existing CourierReturnPage.tsx:100 flagged; documented in report)
+      'no-useless-assignment': 'warn',
       // New compiler-era rules in react-hooks v7 — warn only, fixing them
       // would mean restructuring working effects (out of scope)
       'react-hooks/set-state-in-effect': 'warn',

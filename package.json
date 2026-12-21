@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm --prefix server exec -- tsc -p tsconfig.json --noEmit",
     "preview": "vite preview",
     "electron": "npm run build && electron .",
     "electron:dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .",
@@ -20,8 +20,11 @@
     "lint:fix": "eslint src --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\"",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "test:front": "vitest run",
+    "test:server": "npm --prefix server test",
+    "test": "npm run test:front && npm run test:server",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.3",
@@ -36,13 +39,12 @@
     "@eslint/js": "^10.0.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "@typescript-eslint/eslint-plugin": "^8.71.0",
-    "@typescript-eslint/parser": "^8.71.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "@vitest/coverage-v8": "5.1.2",
     "cross-env": "^10.1.0",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",
-    "eslint": "^10.11.0",
+    "eslint": "10.17.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
@@ -51,10 +53,10 @@
     "postcss": "^8.4.38",
     "prettier": "^3.9.9",
     "tailwindcss": "^4.3.3",
-    "typescript": "^5.4.5",
-    "typescript-eslint": "^8.71.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
     "vite": "^8.3.1",
-    "vitest": "^5.0.3"
+    "vitest": "5.1.2"
   },
   "build": {
     "appId": "com.expresslogistics.system",
