@@ -124,6 +124,39 @@ describe('computeOrderFinance — core rules', () => {
     expect(g.courierCommission).toBe(0);
   });
 
+  it('EXCHANGE without replacement price falls back to original COD (once)', () => {
+    const f = computeOrderFinance(
+      { ...base, status: 'OK', subStatus: 'EXCHANGE', collectedAmount: null, codAmount: 460 },
+      40,
+      25
+    );
+    expect(f.outcome).toBe('EXCHANGE');
+    expect(f.collected).toBe(460);
+    expect(f.companyCommission).toBe(40);
+    expect(f.courierCommission).toBe(25);
+  });
+
+  it('EXCHANGE with explicit replacement price keeps it (zero and negative preserved)', () => {
+    const zero = computeOrderFinance(
+      { ...base, status: 'OK', subStatus: 'EXCHANGE', collectedAmount: 0, codAmount: 460 },
+      40,
+      25
+    );
+    expect(zero.collected).toBe(0);
+    const neg = computeOrderFinance(
+      { ...base, status: 'OK', subStatus: 'EXCHANGE', collectedAmount: -20, codAmount: 460 },
+      40,
+      25
+    );
+    expect(neg.collected).toBe(-20);
+    const pos = computeOrderFinance(
+      { ...base, status: 'OK', subStatus: 'EXCHANGE', collectedAmount: 120, codAmount: 460 },
+      40,
+      25
+    );
+    expect(pos.collected).toBe(120);
+  });
+
   it('attribution prefers recorded deliverer over current courier', () => {
     const f = computeOrderFinance(
       {
@@ -150,6 +183,32 @@ describe('computeOrderFinance — core rules', () => {
     expect(f.attributionSource).toBe('none');
     expect(f.needsReview).toBe(true);
     expect(f.courierCommission).toBe(30);
+  });
+
+  it('FULL with missing collection counts zero and flags review (no silent COD)', () => {
+    const f = computeOrderFinance(
+      { ...base, subStatus: 'FULL', collectedAmount: null, codAmount: 1000 },
+      40,
+      30
+    );
+    expect(f.outcome).toBe('FULL');
+    expect(f.commissionable).toBe(true);
+    expect(f.collected).toBe(0);
+    expect(f.companyCommission).toBe(40);
+    expect(f.needsReview).toBe(true);
+    expect(f.inclusionReason).toContain('COD');
+  });
+
+  it('EXCHANGE with negative collection preserves the sign', () => {
+    const f = computeOrderFinance(
+      { ...base, subStatus: 'EXCHANGE', codAmount: 300, collectedAmount: -200 },
+      25,
+      10
+    );
+    expect(f.collected).toBe(-200);
+    expect(f.companyCommission).toBe(25);
+    expect(f.courierCommission).toBe(10);
+    expect(f.companyDue).toBe(-225);
   });
 
   it('non-financial statuses produce zeros with reasons', () => {

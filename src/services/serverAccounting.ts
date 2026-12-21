@@ -18,8 +18,19 @@ export interface AccountingOrderRow {
   inclusionReason: string;
   settlementId: string | null;
   settlementStatus: 'settled' | 'open';
+  supplyId: string | null;
+  supplyStatus: 'supplied' | 'open';
   isReturned: boolean;
   needsReview: boolean;
+  snapshotUsed?: boolean;
+  supplySnapshotUsed?: boolean;
+}
+
+export interface MissingDeliveryDate {
+  count: number;
+  truncated: boolean;
+  orderIds: string[];
+  orders: AccountingOrderRow[];
 }
 
 export interface AccountingCompany {
@@ -57,8 +68,9 @@ export interface AccountingCompany {
 export interface AccountingSummary {
   kind: 'report';
   finalized: false;
-  range: { from: string; to: string; timezone: string };
+  range: { from: string; to: string; timezone: string; dateBasis?: 'deliveredAt' };
   companies: AccountingCompany[];
+  missingDeliveryDate?: MissingDeliveryDate;
   totals: {
     ordersCount: number;
     commissionableCount: number;

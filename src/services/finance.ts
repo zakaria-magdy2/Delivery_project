@@ -33,6 +33,8 @@ export interface OrderFinance {
   attributionSource: AttributionSource;
   companyDue: number;
   isSettled: boolean;
+  /** true إذا كان الأوردر ضمن توريد شركة مسجل (supplyId) — منفصل عن isSettled. */
+  isSupplied: boolean;
   isReturned: boolean;
   needsReview: boolean;
   inclusionReason: string;
@@ -127,8 +129,12 @@ function resolveCourierCommission(
 }
 
 function collectedOf(o: OrderItem, outcome: OutcomeKind): number {
-  if (outcome === 'FULL') return o.collectedAmount ?? o.codAmount;
+  // FULL بمبلغ مفقود: يُحتسب صفرا (لا يُعَدّ مال لم يُحصَّل) — والمراجعة تُفرض أدناه.
+  if (outcome === 'FULL') return o.collectedAmount ?? 0;
   if (outcome === 'DELIVERED_UNSPECIFIED') return o.collectedAmount ?? 0;
+  // EXCHANGE: المبلغ البديل الصريح أولا (قد يكون صفرا أو سالبا)؛ عند غيابه
+  // يُستخدم سعر الأوردر الأصلي (COD) — قاعدة معتمدة، وتُحتسب مرة واحدة.
+  if (outcome === 'EXCHANGE') return o.collectedAmount ?? o.codAmount;
   return o.collectedAmount ?? 0;
 }
 
@@ -139,6 +145,7 @@ export function computeOrderFinance(
 ): OrderFinance {
   const outcome = classifyOutcome(o);
   const isSettled = !!o.settlementId;
+  const isSupplied = !!o.supplyId;
   const isReturned = o.status === 'RETURNED_TO_SENDER';
   const commissionable =
     outcome === 'FULL' ||
@@ -165,7 +172,12 @@ export function computeOrderFinance(
     commissionable ? resolveCourierCommission(attributedCourierId, o, couriers) : 0
   );
 
-  const needsReview = outcome === 'DELIVERED_UNSPECIFIED' || (commissionable && attributionSource === 'none');
+  const fullMissingCollection =
+    outcome === 'FULL' && (o.collectedAmount === null || o.collectedAmount === undefined);
+  const needsReview =
+    outcome === 'DELIVERED_UNSPECIFIED' ||
+    fullMissingCollection ||
+    (commissionable && attributionSource === 'none');
 
   let inclusionReason: string;
   if (!commissionable) {
@@ -179,6 +191,8 @@ export function computeOrderFinance(
     inclusionReason = `مرفوض (CR) — عمولة شركة ${companyCommission} ومندوب ${courierCommission} على محصل ${collected}`;
   } else if (outcome === 'DELIVERED_UNSPECIFIED') {
     inclusionReason = 'مسلم بدون نوع محدد (بيانات قديمة) — محسوب استمراريةً وبحاجة مراجعة';
+  } else if (fullMissingCollection) {
+    inclusionReason = `FULL بمبلغ تحصيل مفقود — يُحتسب صفرا مؤقتا ويتطلب تصحيحا (COD المرجعي ${o.codAmount})`;
   } else {
     inclusionReason = `${outcome} — عمولة شركة ${companyCommission} ومندوب ${courierCommission} على محصل ${collected}`;
   }
@@ -194,6 +208,7 @@ export function computeOrderFinance(
     attributionSource,
     companyDue: round2(collected - companyCommission),
     isSettled,
+    isSupplied,
     isReturned,
     needsReview,
     inclusionReason,

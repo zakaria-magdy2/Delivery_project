@@ -71,6 +71,7 @@ export function computeCompanyBlocks(
           collected: f.collected,
           companyCommission: f.companyCommission,
           courierCommission: f.courierCommission,
+          attributedCourierId: f.attributedCourierId,
           attributedCourierName: f.attributedCourierName,
           inclusionReason: f.inclusionReason,
           isSettled: f.isSettled,

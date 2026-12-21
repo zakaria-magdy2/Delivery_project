@@ -118,11 +118,14 @@ export const exportReturnsToExcel = async (orders: OrderItem[], title: string): 
 
 // شيت تقفيل حسابات الشركة — كل القيم من الخدمة المالية المركزية (finance.ts).
 // لا clamp للسالب، وCR مولدة للعمولات حسب القواعد النهائية.
+// للأوردرات المتقفلة تُفضَّل قيم لقطة التسوية المغلقة (settlements) على الحساب
+// الحي حتى لا ينحرف التصدير عن اللقطة بعد تغير الأسعار.
 export const exportSettlementToExcel = async (
   orders: OrderItem[],
   companies: CompanyItem[],
   couriers: CourierItem[],
-  title: string
+  title: string,
+  settlements?: Array<{ id?: unknown; ordersSnapshot?: unknown }>
 ): Promise<boolean> => {
   try {
     if (!orders || orders.length === 0) {
@@ -130,22 +133,43 @@ export const exportSettlementToExcel = async (
       return false;
     }
 
+    const snapshotByOrder = new Map<string, Record<string, unknown>>();
+    for (const rec of settlements || []) {
+      const rows = (rec as { ordersSnapshot?: unknown }).ordersSnapshot;
+      if (!Array.isArray(rows)) continue;
+      for (const r of rows) {
+        if (r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string') {
+          const id = (r as { id: string }).id;
+          if (!snapshotByOrder.has(id)) snapshotByOrder.set(id, r as Record<string, unknown>);
+        }
+      }
+    }
+    const num = (v: unknown, fb: number): number => (typeof v === 'number' ? v : fb);
+    const str = (v: unknown, fb: string): string => (typeof v === 'string' ? v : fb);
+
     const dataToExport = orders.map((o, idx) => {
       const f = computeOrderFinance(o, companies, couriers);
+      const snap = o.settlementId ? snapshotByOrder.get(o.id) : undefined;
+      const collected = snap ? num(snap.collected, f.collected) : f.collected;
+      const companyComm = snap ? num(snap.companyCommission, f.companyCommission) : f.companyCommission;
+      const courierComm = snap ? num(snap.courierCommission, f.courierCommission) : f.courierCommission;
+      const attributed = snap
+        ? str(snap.attributedCourierName, f.attributedCourierName)
+        : f.attributedCourierName;
 
       return {
         م: idx + 1,
         'كود البوليصة': o.waybill,
         'اسم العميل': o.customerName,
         'رقم الهاتف': o.phone,
-        المندوب: f.attributedCourierName,
+        المندوب: attributed,
         'السعر المطلوب (COD)': o.codAmount,
-        'المبلغ المحصل من العميل': f.collected,
-        'عمولة المندوب': f.courierCommission,
-        'عمولة الشركة': f.companyCommission,
-        'صافي مستحق الشركة': f.companyDue,
+        'المبلغ المحصل من العميل': collected,
+        'عمولة المندوب': courierComm,
+        'عمولة الشركة': companyComm,
+        'صافي مستحق الشركة': Math.round((collected - companyComm) * 100) / 100,
         الحالة: o.status,
-        النتيجة: f.outcome,
+        النتيجة: snap && typeof snap.outcome === 'string' ? (snap.outcome as string) : f.outcome,
         'سبب الإدراج': f.inclusionReason,
         شيت: o.sheetNumber ? `شيت ${o.sheetNumber}` : '',
         'تاريخ التسليم': o.deliveredAt || o.shippingDate || '',

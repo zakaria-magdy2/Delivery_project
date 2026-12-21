@@ -16,7 +16,12 @@ interface SheetSettlementPageProps {
     sheetNumbers: string[];
     companyId?: string;
     companyName?: string;
-  }) => Promise<{ records: SettlementRecord[]; settledOrderIds: string[] }>;
+  }) => Promise<{
+    records: SettlementRecord[];
+    settledOrderIds: string[];
+    results: Array<{ sheetNumber: string; records: SettlementRecord[]; settledOrderIds: string[] }>;
+    errors: Array<{ sheetNumber: string; error: string; code: string }>;
+  }>;
 }
 
 type Mode = 'sheet' | 'company';
@@ -130,17 +135,28 @@ export const SheetSettlementPage: React.FC<SheetSettlementPageProps> = ({
     setIsClosing(true);
     setFeedback(null);
     try {
-      const { records } = await onCloseCompanySettlement({
+      const { records, errors } = await onCloseCompanySettlement({
         sheetNumbers: sheets,
         companyId: block.companyId || undefined,
         companyName: block.companyName,
       });
       setLastRecords(records);
-      playBeep('success');
-      setFeedback({
-        type: 'success',
-        text: `تم تقفيل [${block.companyName}] بنجاح (${records.length} سجل) — صافي الشركة ${fmt(block.companyDue)} ج.م ومكسب المكتب ${fmt(block.officeNet)} ج.م`,
-      });
+      if (errors.length === 0) {
+        playBeep('success');
+        setFeedback({
+          type: 'success',
+          text: `تم تقفيل [${block.companyName}] بنجاح (${records.length} سجل) — صافي الشركة ${fmt(block.companyDue)} ج.م ومكسب المكتب ${fmt(block.officeNet)} ج.م`,
+        });
+      } else {
+        // نجاح جزئي: كل شيت ذري مستقل — الناجح تم، والفاشل مفصّل أدناه
+        playBeep('error');
+        setFeedback({
+          type: 'error',
+          text:
+            `تقفيل جزئي: نجح ${records.length} سجل — أخطاء: ` +
+            errors.map(e => `[شيت ${e.sheetNumber}: ${e.error}]`).join('، '),
+        });
+      }
       // إعادة تحميل المعاينة لإظهار الحالات المغلقة
       if (mode === 'sheet' && loadedSheet) {
         const res = await onPreviewSettlement({ sheetNumber: loadedSheet });

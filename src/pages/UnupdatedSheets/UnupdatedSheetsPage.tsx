@@ -9,7 +9,7 @@ interface UnupdatedSheetsPageProps {
   couriers: CourierItem[];
   orders: OrderItem[];
   currentUser: string;
-  onBatchUpdateOrders: (updatedOrders: OrderItem[]) => void;
+  onBatchUpdateOrders: (updatedOrders: OrderItem[]) => void | Promise<void>;
   onViewDetails: (orderId: string) => void;
 }
 

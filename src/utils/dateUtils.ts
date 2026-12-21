@@ -8,6 +8,13 @@ export const getTodayDateStr = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+// تاريخ اليوم الحالي حسب توقيت مصر (Africa/Cairo) بصيغة YYYY-MM-DD —
+// هو المرجع لفلتر "شيتات اليوم" في صفحة عودة المندوب (حدود اليوم بتوقيت مصر
+// لا بتوقيت متصفح الجهاز).
+export const getCairoTodayDateStr = (now: Date = new Date()): string => {
+  return now.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+};
+
 export const formatArabicDateTime = (date: Date = new Date()): string => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -40,6 +47,13 @@ export const toDateOnly = (value?: string | null): string => {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+// هل هذا التاريخ (بأي صيغة مخزنة) يقع في اليوم التقويمي المحدد YYYY-MM-DD؟
+// تُستخدم لقاعدة "شيتات اليوم فقط" — القيمة الفارغة أو التالفة لا تطابق أبدا.
+export const isSameDayStr = (dateValue?: string | null, dayStr?: string | null): boolean => {
+  if (!dateValue || !dayStr) return false;
+  return toDateOnly(dateValue) === dayStr.trim();
 };
 
 // عرض التاريخ والوقت بشكل مقروء: يوم كذا الساعة كذا — بدون صيغ تقنية غريبة

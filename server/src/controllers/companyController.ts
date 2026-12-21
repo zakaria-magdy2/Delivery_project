@@ -26,8 +26,14 @@ export class CompanyController {
   });
   
   createCompany = asyncHandler(async (req: Request, res: Response) => {
-    const data = schemas.companyCreate.parse(req.body) as { name: string; code?: string; phone?: string; commission?: number; notes?: string };
-    const company = await companyService.create(data);
+    const data = schemas.companyCreate.parse(req.body);
+    const company = await companyService.create({
+      name: data.name,
+      code: data.code ?? undefined,
+      phone: data.phone ?? undefined,
+      commission: data.commission,
+      notes: data.notes ?? undefined,
+    });
     auditFromReq(req, 'CREATE', 'company', company.id, { name: company.name });
     res.status(201).json({ success: true, data: company, message: 'تم إنشاء الشركة بنجاح' });
   });
@@ -35,9 +41,28 @@ export class CompanyController {
   updateCompany = asyncHandler(async (req: Request, res: Response) => {
     const { id } = schemas.idParam.parse(req.params);
     const data = schemas.companyUpdate.parse(req.body);
-    const company = await companyService.update(id, data);
+    const { commissionReason, ...companyData } = data;
+    const company = await companyService.update(
+      id,
+      {
+        name: companyData.name,
+        code: companyData.code === undefined ? undefined : companyData.code,
+        phone: companyData.phone === undefined ? undefined : companyData.phone,
+        commission: companyData.commission,
+        notes: companyData.notes === undefined ? undefined : companyData.notes,
+      },
+      req.user?.name,
+      commissionReason
+    );
     auditFromReq(req, 'UPDATE', 'company', id, { name: company.name });
     res.json({ success: true, data: company, message: 'تم تحديث الشركة بنجاح' });
+  });
+
+  // سجل العمولات الزمني — قراءة فقط، مرتب زمنيا (الأحدث أولا)
+  commissionHistory = asyncHandler(async (req: Request, res: Response) => {
+    const { id } = schemas.idParam.parse(req.params);
+    const rows = await companyService.commissionHistory(id);
+    res.json({ success: true, data: rows });
   });
   
   deleteCompany = asyncHandler(async (req: Request, res: Response) => {

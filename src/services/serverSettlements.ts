@@ -32,6 +32,7 @@ export interface SettlementOrderRow {
   collected: number;
   companyCommission: number;
   courierCommission: number;
+  attributedCourierId: string | null;
   attributedCourierName: string;
   inclusionReason: string;
   isSettled: boolean;
@@ -98,6 +99,27 @@ export interface SettlementRecord {
   closedAt: string;
   /** نسخة القواعد: 'v2' نهائية — غيابها يعني سجل legacy (v1) محفوظ كما هو */
   rulesVersion?: string | null;
+  /** لقطة مالية كل أوردر وقت التقفيل (للسجلات الجديدة فقط) */
+  ordersSnapshot?: SettlementOrderRow[];
+}
+
+export interface SheetCloseResult {
+  sheetNumber: string;
+  records: SettlementRecord[];
+  settledOrderIds: string[];
+}
+
+export interface SheetCloseError {
+  sheetNumber: string;
+  error: string;
+  code: string;
+}
+
+export interface SettlementCloseResult {
+  results: SheetCloseResult[];
+  errors: SheetCloseError[];
+  records: SettlementRecord[];
+  settledOrderIds: string[];
 }
 
 export interface SettlementScope {
@@ -134,12 +156,33 @@ function parseRecord(raw: Record<string, unknown>): SettlementRecord {
       couriers = [];
     }
   }
+  let ordersSnapshot: SettlementOrderRow[] | undefined;
+  const rawSnapshot = raw.ordersSnapshot ?? raw.ordersJson;
+  if (Array.isArray(rawSnapshot)) {
+    ordersSnapshot = (rawSnapshot as unknown[]).filter(
+      (r): r is SettlementOrderRow =>
+        !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string'
+    );
+  } else if (typeof rawSnapshot === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(rawSnapshot);
+      if (Array.isArray(parsed)) {
+        ordersSnapshot = (parsed as unknown[]).filter(
+          (r): r is SettlementOrderRow =>
+            !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string'
+        );
+      }
+    } catch {
+      ordersSnapshot = undefined;
+    }
+  }
   return {
     id: String(raw.id || ''),
     sheetNumber: String(raw.sheetNumber || ''),
     companyId: typeof raw.companyId === 'string' ? raw.companyId : null,
     companyName: String(raw.companyName || ''),
     orderIds: asStringArray(raw.orderIdsJson ?? raw.orderIds),
+    ordersSnapshot,
     ordersCount: asNumber(raw.ordersCount),
     collectedTotal: asNumber(raw.collectedTotal),
     companyCommissionTotal: asNumber(raw.companyCommissionTotal),
@@ -164,13 +207,23 @@ export const serverPreviewSettlement = async (scope: SettlementScope): Promise<S
 
 export const serverCloseSettlement = async (
   scope: Required<Pick<SettlementScope, 'sheetNumbers'>> & Pick<SettlementScope, 'companyId' | 'companyName'>
-): Promise<{ records: SettlementRecord[]; settledOrderIds: string[] }> => {
+): Promise<SettlementCloseResult> => {
   const res = await apiClient.request<{
     success: boolean;
     records: Record<string, unknown>[];
     settledOrderIds: string[];
+    results?: Array<{ sheetNumber: string; records: Record<string, unknown>[]; settledOrderIds: string[] }>;
+    errors?: Array<{ sheetNumber: string; error: string; code: string }>;
   }>('/settlements/close', { method: 'POST', body: scope });
   return {
+    results: (res.results || []).map(r => ({
+      sheetNumber: String(r.sheetNumber || ''),
+      records: (r.records || []).map(parseRecord),
+      settledOrderIds: Array.isArray(r.settledOrderIds)
+        ? r.settledOrderIds.filter((x): x is string => typeof x === 'string')
+        : [],
+    })),
+    errors: Array.isArray(res.errors) ? res.errors : [],
     records: (res.records || []).map(parseRecord),
     settledOrderIds: res.settledOrderIds || [],
   };
@@ -201,8 +254,8 @@ export function groupOrdersByCompany<T extends Pick<OrderItem, 'companyId' | 'co
 }
 
 /** مؤهل للتسوية: نتيجة مالية (OK بكل أنواعه + CR) ولم يُقفل من قبل. */
-export function isSettlementEligible(o: Pick<OrderItem, 'status' | 'settlementId'>): boolean {
-  return (o.status === 'OK' || o.status === 'CR') && !o.settlementId;
+export function isSettlementEligible(o: Pick<OrderItem, 'status' | 'settlementId' | 'supplyId'>): boolean {
+  return (o.status === 'OK' || o.status === 'CR') && !o.settlementId && !o.supplyId;
 }
 
 export function collectedOfOrder(o: Pick<OrderItem, 'subStatus' | 'collectedAmount' | 'codAmount'>): number {

@@ -7,6 +7,8 @@ import {
 } from '../../services/dataRepository';
 import { QUICK_NOTES } from '../../utils/constants';
 import { sanitizeWaybill, sanitizeInput } from '../../security/sanitizer';
+import { resolveCancelExplanation } from '../../utils/cancelReason';
+import { mergeOrderNotes } from '../../utils/orderNotes';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 
@@ -130,15 +132,21 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
       return;
     }
 
+    // إعادة التفعيل (ملغي/CR) تمت إزالتها من التحديث العادي: إعادة توزيع الملغي
+    // عبر شيت جديد، ومسار CR عبر الإرجاع. نقطة نهاية السيرفر محفوظة للمسارات الصريحة.
+
     if (bulkAction.mainAction === 'OK' && !bulkAction.subAction) {
       setFeedback({ type: 'error', text: 'لـ OK اختر نوع التسليم (كلي/جزئي/شحن فقط/استبدال)' });
       playBeep('error');
       return;
     }
-    if (bulkAction.mainAction === 'CANCELLED' && !bulkAction.cancelReason.trim()) {
-      setFeedback({ type: 'error', text: 'للإلغاء اكتب السبب' });
-      playBeep('error');
-      return;
+    if (bulkAction.mainAction === 'CANCELLED') {
+      const explanation = resolveCancelExplanation(bulkAction.cancelReason, bulkAction.quickNote);
+      if (!explanation.ok) {
+        setFeedback({ type: 'error', text: explanation.error });
+        playBeep('error');
+        return;
+      }
     }
     if (bulkAction.mainAction === 'POSTPONED' && !bulkAction.postponeDate) {
       setFeedback({ type: 'error', text: 'للتأجيل اختر التاريخ' });
@@ -194,10 +202,18 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
             partialDetails = 'رفض العميل استلام الطرد ودفع مصاريف الشحن فقط';
             notes = `تحصيل الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'EXCHANGE') {
-            finalCollected = bulkAction.amount >= 0 ? bulkAction.amount : 0;
+            // الاستبدال يقبل السالب (المندوب يدفع للعميل) والصفر — قاعدة معتمدة
+            finalCollected = Number.isFinite(bulkAction.amount) ? bulkAction.amount : 0;
             actionTitle = 'استبدال طرد';
             partialDetails = `استبدال طرد — المحصل ${finalCollected} ج.م`;
-            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} — يعالج عبر معاملة إرجاع منفصلة`;
+            notes =
+              `استبدال طرد` +
+              (finalCollected > 0
+                ? ` واستلام مبلغ (${finalCollected} ج.م)`
+                : finalCollected < 0
+                  ? ` ودفع المندوب للعميل (${Math.abs(finalCollected)} ج.م)`
+                  : '') +
+              ` — يعالج عبر معاملة إرجاع منفصلة`;
           }
         } else if (bulkAction.mainAction === 'CR') {
           newStatus = 'CR';
@@ -205,9 +221,11 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
           notes = 'رفض الاستلام من العميل';
         } else if (bulkAction.mainAction === 'CANCELLED') {
           newStatus = 'CANCELLED';
-          holdReason = sanitizeInput(bulkAction.cancelReason);
+          // سبب الإلغاء الصريح أولا، ثم الملاحظة السريعة ذات المعنى — لا يُخترع سبب
+          const explanation = resolveCancelExplanation(bulkAction.cancelReason, bulkAction.quickNote);
+          holdReason = sanitizeInput(explanation.reason);
           actionTitle = 'Cancel Shipment';
-          notes = `Cancel Shipment — السبب: ${bulkAction.cancelReason}`;
+          notes = `Cancel Shipment — السبب: ${explanation.reason}`;
         } else if (bulkAction.mainAction === 'OD') {
           newStatus = 'OD';
           actionTitle = `ضرب على المندوب (${courier?.name || 'مندوب'})`;
@@ -250,6 +268,7 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
           status: newStatus,
           subStatus,
           collectedAmount: finalCollected,
+          notes: mergeOrderNotes(order.notes, extraNotes),
           holdReason: holdReason || order.holdReason,
           postponedUntil,
           courierId: bulkAction.mainAction === 'OD' ? bulkAction.selectedCourierId : order.courierId,
@@ -259,8 +278,11 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
               ? sanitizeInput(bulkAction.selectedSheetNumber)
               : order.sheetNumber,
           partialDetails: partialDetails || order.partialDetails,
-          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق
-          deliveredAt: newStatus === 'OK' ? new Date().toISOString() : order.deliveredAt,
+          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق.
+          // تاريخ التسليم الفعلي يُسجل عند OK وCR (أساس محاسبة التسليم) — السيرفر
+          // يثبّته أيضا، وهنا للوضع المحلي والتزامن الفوري.
+          deliveredAt:
+            newStatus === 'OK' || newStatus === 'CR' ? new Date().toISOString() : order.deliveredAt,
           timeline: [
             ...(order.timeline || []),
             {
@@ -398,6 +420,9 @@ export const StatusUpdatePage: React.FC<StatusUpdatePageProps> = ({
                     if (!details && order.timeline?.length) {
                       const lastNote = order.timeline[order.timeline.length - 1]?.notes;
                       if (lastNote) details = lastNote;
+                    }
+                    if (order.notes && !details.includes(order.notes)) {
+                      details = details ? `${details} | ${order.notes}` : order.notes;
                     }
 
                     return (

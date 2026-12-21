@@ -1,10 +1,53 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import type { CompanyItem } from '../../types';
 import type { AccountingSummary, ReportFilter } from '../../services/serverAccounting';
 import { resolvePreset, PRESET_LABELS, type DatePreset } from '../../services/serverAccounting';
+import type { SupplyEligibleResult, SupplyCreateResult } from '../../services/serverCompanySupplies';
+import type { FinanceLedger } from '../../services/serverFinanceLedger';
+import type {
+  ClosureEligibleResult,
+  ClosureCreateResult,
+  PaymentCreateResult,
+} from '../../services/serverCompanyClosures';
+import { CompanySupplyTab } from './CompanySupplyTab';
+import { CompanyClosureTab, type ClosureAccountView } from './CompanyClosureTab';
+import type { ClosureStatementView } from '../../services/serverCompanyClosures';
 import { sanitizeInput } from '../../security/sanitizer';
 
 interface AccountingPageProps {
+  companies: CompanyItem[];
   onFetchAccounting: (filter: ReportFilter) => Promise<AccountingSummary>;
+  onEligibleSupplyOrders: (input: { companyId?: string; companyName?: string }) => Promise<SupplyEligibleResult>;
+  onCreateSupply: (input: {
+    orderIds: string[];
+    amountReceived?: number;
+    discrepancyReason?: string;
+    notes?: string;
+    closureId?: string;
+  }) => Promise<SupplyCreateResult>;
+  onVoidSupply: (id: string, reason: string) => Promise<Record<string, unknown>>;
+  onListOpenClosures: (companyId: string) => Promise<Array<Record<string, unknown>>>;
+  onFinanceLedger: (filter?: {
+    companyId?: string;
+    companyName?: string;
+    from?: string;
+    to?: string;
+  }) => Promise<FinanceLedger>;
+  onEligibleClosureOrders: (input: { companyId?: string; companyName?: string; from?: string; to?: string }) => Promise<ClosureEligibleResult>;
+  onCreateClosure: (input: { orderIds: string[]; from?: string; to?: string; notes?: string }) => Promise<ClosureCreateResult>;
+  onVoidClosure: (id: string, reason: string) => Promise<Record<string, unknown>>;
+  onCreatePayment: (input: {
+    closureId: string;
+    direction: 'TO_COMPANY' | 'FROM_COMPANY';
+    amount: number;
+    paidAt?: string;
+    reference?: string;
+    idempotencyKey?: string;
+    notes?: string;
+  }) => Promise<PaymentCreateResult>;
+  onVoidPayment: (id: string, reason: string) => Promise<{ payment: Record<string, unknown>; balance: unknown }>;
+  onClosureAccount: (filter: { companyId?: string; companyName?: string }) => Promise<ClosureAccountView>;
+  onClosureStatement: (filter: { companyId?: string; companyName?: string }) => Promise<ClosureStatementView>;
   onViewDetails: (orderId: string) => void;
 }
 
@@ -21,7 +64,24 @@ const PRESETS: DatePreset[] = [
 
 const fmt = (n: number): string => `${Number(n) || 0} ج.م`;
 
-export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccounting, onViewDetails }) => {
+export const AccountingPage: React.FC<AccountingPageProps> = ({
+  companies: allCompanies,
+  onFetchAccounting,
+  onEligibleSupplyOrders,
+  onCreateSupply,
+  onVoidSupply,
+  onListOpenClosures,
+  onFinanceLedger,
+  onEligibleClosureOrders,
+  onCreateClosure,
+  onVoidClosure,
+  onCreatePayment,
+  onVoidPayment,
+  onClosureAccount,
+  onClosureStatement,
+  onViewDetails,
+}) => {
+  const [mode, setMode] = useState<'report' | 'supply' | 'closure'>('report');
   const [preset, setPreset] = useState<DatePreset>('today');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -67,17 +127,74 @@ export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccountin
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-zinc-900">كشف حساب الشركات</h2>
+          <h2 className="text-xl font-semibold text-zinc-900">
+            {mode === 'report' ? 'كشف حساب الشركات' : mode === 'supply' ? 'توريد الشركات' : 'إقفال الشركات والتوريدات'}
+          </h2>
           <p className="text-xs text-zinc-500 mt-0.5">
-            تقرير قراءة فقط بتوقيت القاهرة — لا ينشئ أي قيد مالي ولا يعدل التسويات المغلقة
+            {mode === 'report'
+              ? 'تقرير قراءة فقط بتوقيت القاهرة — لا ينشئ أي قيد مالي ولا يعدل التسويات المغلقة'
+              : mode === 'supply'
+                ? 'عملية مالية: توريد متحصلات مختارة لشركة — تُسجَّل في الدفتر ولا تُخفى الفروق'
+                : 'العملية المحاسبية الرئيسية: إقفال ثابت لكل شركة وفترة، ومدفوعات باتجاه صريح، ورصيد متبق ظاهر'}
           </p>
         </div>
-        <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200 self-start">
-          تقرير غير نهائي (Preview)
-        </span>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex bg-zinc-200 p-1.5 rounded-lg text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setMode('report')}
+              className={`px-5 py-2.5 rounded-md transition-all ${mode === 'report' ? 'bg-zinc-800 text-zinc-100 shadow' : 'text-zinc-700'}`}
+            >
+              كشف الفترة
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('supply')}
+              className={`px-5 py-2.5 rounded-md transition-all ${mode === 'supply' ? 'bg-zinc-800 text-zinc-100 shadow' : 'text-zinc-700'}`}
+            >
+              توريد الشركات
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('closure')}
+              className={`px-5 py-2.5 rounded-md transition-all ${mode === 'closure' ? 'bg-zinc-800 text-zinc-100 shadow' : 'text-zinc-700'}`}
+            >
+              إقفال الشركات
+            </button>
+          </div>
+          {mode === 'report' && (
+            <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+              تقرير غير نهائي (Preview)
+            </span>
+          )}
+        </div>
       </div>
 
-      {feedback && (
+      {mode === 'supply' ? (
+        <CompanySupplyTab
+          companies={allCompanies}
+          onEligibleSupplyOrders={onEligibleSupplyOrders}
+          onCreateSupply={onCreateSupply}
+          onVoidSupply={onVoidSupply}
+          onListOpenClosures={onListOpenClosures}
+          onFinanceLedger={onFinanceLedger}
+          onViewDetails={onViewDetails}
+        />
+      ) : mode === 'closure' ? (
+        <CompanyClosureTab
+          companies={allCompanies}
+          onEligibleClosureOrders={onEligibleClosureOrders}
+          onCreateClosure={onCreateClosure}
+          onVoidClosure={onVoidClosure}
+          onCreatePayment={onCreatePayment}
+          onVoidPayment={onVoidPayment}
+          onClosureAccount={onClosureAccount}
+          onClosureStatement={onClosureStatement}
+          onViewDetails={onViewDetails}
+        />
+      ) : (
+        <>
+          {feedback && (
         <div
           className={`p-3.5 rounded-lg text-xs font-bold border ${
             feedback.type === 'success'
@@ -141,7 +258,8 @@ export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccountin
         </button>
         {summary && (
           <span className="text-zinc-500 font-bold">
-            الفترة: {sanitizeInput(summary.range.from)} → {sanitizeInput(summary.range.to)} (القاهرة)
+            الفترة: {sanitizeInput(summary.range.from)} → {sanitizeInput(summary.range.to)} (القاهرة — بتاريخ
+            التسليم الفعلي؛ الملغي قبل الزيارة خارج هذا الكشف)
           </span>
         )}
       </div>
@@ -185,6 +303,46 @@ export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccountin
           {summary.totals.reviewCount > 0 && (
             <div className="p-3 rounded-lg text-xs font-bold border bg-amber-50 border-amber-200 text-amber-800">
               {summary.totals.reviewCount} أوردر بحاجة مراجعة (إسناد مندوب مفقود أو تصنيف غير محدد)
+            </div>
+          )}
+
+          {summary.missingDeliveryDate && summary.missingDeliveryDate.count > 0 && (
+            <div className="bg-[#f8f8f6] rounded-lg border border-amber-300 overflow-hidden text-xs">
+              <div className="p-3 bg-amber-50 border-b border-amber-200 font-bold text-amber-900">
+                بلا تاريخ تسليم ({summary.missingDeliveryDate.count}
+                {summary.missingDeliveryDate.truncated ? ' — القائمة مقتطعة' : ''}) — لا تُدرج في أي يوم حتى
+                تصحيح التاريخ
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[#fbfbfa] border-b border-zinc-200 text-zinc-500">
+                      <th className="p-2 text-right font-bold">البوليصة</th>
+                      <th className="p-2 text-right font-bold">الشركة</th>
+                      <th className="p-2 text-right font-bold">الحالة</th>
+                      <th className="p-2 text-right font-bold">النتيجة</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.missingDeliveryDate.orders.map(o => (
+                      <tr key={o.id} className="border-b border-zinc-100">
+                        <td className="p-2 font-mono font-bold">
+                          <button
+                            type="button"
+                            onClick={() => onViewDetails(o.id)}
+                            className="hover:text-blue-600 underline underline-offset-2 decoration-dotted cursor-pointer"
+                          >
+                            {o.waybill}
+                          </button>
+                        </td>
+                        <td className="p-2">{o.companyName}</td>
+                        <td className="p-2">{o.status}</td>
+                        <td className="p-2">{o.outcome}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -271,6 +429,11 @@ export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccountin
                               >
                                 {o.settlementStatus === 'settled' ? 'متقفلة' : 'مفتوحة'}
                               </span>
+                              {(o.supplyStatus === 'supplied' || o.supplyId) && (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 mr-1">
+                                  مورَّدة
+                                </span>
+                              )}
                             </td>
                             <td className="p-2 text-zinc-500 max-w-[220px]">{o.inclusionReason}</td>
                           </tr>
@@ -295,6 +458,8 @@ export const AccountingPage: React.FC<AccountingPageProps> = ({ onFetchAccountin
           })}
         </>
       )}
+    </>
+  )}
     </div>
   );
 };

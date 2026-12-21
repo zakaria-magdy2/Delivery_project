@@ -1,5 +1,7 @@
 # Project Architecture & Business Logic — Audit Report
 
+> SUPERSEDED for business rules: the authoritative, owner-confirmed rules now live in
+> `docs/business-rules.md` (v1.0). This file is kept as a frozen historical audit snapshot.
 > Audit-only document. No code was modified to produce it.
 > Covers: tech stack, data model, order lifecycle, financial logic, settlement logic,
 > reverse/R-order logic, returns, APIs, integrity risks, UI/data flow, integration points,

@@ -1,6 +1,47 @@
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../utils/errors';
+
+export interface SheetCloseResult {
+  sheetNumber: string;
+  records: Record<string, unknown>[];
+  settledOrderIds: string[];
+}
+
+export interface SheetCloseError {
+  sheetNumber: string;
+  error: string;
+  code: string;
+}
+
+export interface SettlementCloseResult {
+  results: SheetCloseResult[];
+  errors: SheetCloseError[];
+  /** مفلطحة للتوافق: كل السجلات الناجحة */
+  records: Record<string, unknown>[];
+  /** مفلطحة للتوافق: كل الأوردرات المتقفلة */
+  settledOrderIds: string[];
+}
+
+/** ترجمة أخطاء التقفيل لشكل موحد (تُستخدم داخل الخدمة وفي الكنترولر). */
+export function closeErrorInfo(err: unknown): { status: number; code: string; message: string } {
+  if (err instanceof AppError) {
+    return { status: err.statusCode, code: err.code, message: err.message };
+  }
+  const message = err instanceof Error ? err.message : 'فشل التقفيل';
+  // سباق تقفيل متزامن: قيد القاعدة الفريد يرفض الثاني — يُترجم لنفس كود التكرار
+  const isUniqueViolation =
+    (err as { code?: string }).code === 'P2002' || message.includes('settlements_scope_key');
+  const already = message.includes('من قبل') || isUniqueViolation;
+  return {
+    status: already ? 409 : 400,
+    code: already ? 'ALREADY_SETTLED' : 'SETTLEMENT_ERROR',
+    message:
+      isUniqueViolation && !message.includes('من قبل')
+        ? 'تم تقفيل هذه الشركة لهذا الشيت من قبل — لا يمكن التقفيل مرتين'
+        : message,
+  };
+}
 import {
   computeOrderFinance,
   aggregateCompanyFinance,
@@ -41,6 +82,7 @@ export interface SettlementOrderRow {
   collected: number;
   companyCommission: number;
   courierCommission: number;
+  attributedCourierId: string | null;
   attributedCourierName: string | null;
   inclusionReason: string;
   isSettled: boolean;
@@ -147,6 +189,7 @@ export class SettlementService {
           collected: f.collected,
           companyCommission: f.companyCommission,
           courierCommission: f.courierCommission,
+          attributedCourierId: f.attributedCourierId,
           attributedCourierName: f.attributedCourierName,
           inclusionReason: f.inclusionReason,
           isSettled: f.isSettled,
@@ -191,6 +234,9 @@ export class SettlementService {
     const where: Prisma.OrderWhereInput = {
       status: { in: [...ELIGIBLE_STATUSES] },
       settlementId: null,
+      // المورَّد عبر توريد الشركة مستبعد من التسوية القديمة (حزام أمان:
+      // المورَّد حالته COLLECTED فيُستبعد بالحالة أصلا)
+      supplyId: null,
     };
     if (filter.sheetNumbers && filter.sheetNumbers.length > 0) {
       where.sheetNumber = { in: filter.sheetNumbers };
@@ -325,11 +371,13 @@ export class SettlementService {
     return { companies, totals };
   }
 
-  // تقفيل شركة داخل شيتات محددة — سجل مستقل لكل (شيت + شركة) في معاملة واحدة
+  // تقفيل شركة داخل شيتات محددة — كل شيت ذري مستقل: نجاح شيت لا يتأثر بفشل
+  // شيت آخر في نفس الدفعة، وكل شيت يُبلَّغ بنتيجته أو خطئه على حدة.
+  // نطاق الشيت الواحد يحافظ على السلوك القديم (يرمي عند الخطأ).
   async close(
     filter: { sheetNumbers: string[]; companyId?: string; companyName?: string },
     closedBy?: string
-  ): Promise<{ records: Record<string, unknown>[]; settledOrderIds: string[] }> {
+  ): Promise<SettlementCloseResult> {
     if (!filter.sheetNumbers || filter.sheetNumbers.length === 0) {
       throw new Error('حدد شيتا واحدا على الأقل للتقفيل');
     }
@@ -364,9 +412,6 @@ export class SettlementService {
       list.push(o);
       bySheet.set(sn, list);
     }
-
-    const records: Record<string, unknown>[] = [];
-    const settledOrderIds: string[] = [];
 
     // لقطة الحقول المالية من القراءة الأولى — يُقارن بها داخل المعاملة.
     // (updatedAt عمدا خارج المقارنة حتى لا تُرفض العملية بسبب تعديل وصفي غير مالي)
@@ -403,8 +448,11 @@ export class SettlementService {
     const stalePreviewError = () =>
       new AppError('تغيّرت حالة أوردرات أثناء التقفيل — أعد المعاينة', 409, 'STALE_PREVIEW');
 
-    await prisma.$transaction(async tx => {
-      for (const [sheetNumber, list] of bySheet) {
+    const closeOneSheet = async (
+      sheetNumber: string,
+      list: typeof orders
+    ): Promise<SheetCloseResult> => {
+      return prisma.$transaction(async tx => {
         const dup = await tx.settlement.findFirst({
           where: {
             sheetNumber,
@@ -418,7 +466,7 @@ export class SettlementService {
 
         // إعادة قراءة الأوردرات داخل المعاملة ومقارنتها باللقطة: أي اختلاف
         // مالي (حالة/محصل/عمولة/مسلِّم/شركة/تسوية) بين القراءة والكتابة يُجهض
-        // العملية كلها قبل إنشاء أي سجل.
+        // هذا الشيت فقط قبل إنشاء سجله.
         const ids = list.map(o => o.id);
         const fresh = await tx.order.findMany({
           where: { id: { in: ids } },
@@ -465,6 +513,20 @@ export class SettlementService {
             companyDue: block.companyDue,
             officeNet: block.officeNet,
             couriersJson: JSON.stringify(block.couriers),
+            ordersJson: JSON.stringify(
+              block.orders.map(o => ({
+                id: o.id,
+                waybill: o.waybill,
+                outcome: o.outcome,
+                collected: o.collected,
+                companyCommission: o.companyCommission,
+                courierCommission: o.courierCommission,
+                attributedCourierId: o.attributedCourierId,
+                attributedCourierName: o.attributedCourierName,
+                status: o.status,
+                subStatus: o.subStatus,
+              }))
+            ),
             status: 'Closed',
             closedBy: closedBy || undefined,
             // v2 = القواعد النهائية (CR مولدة للعمولات). السجلات القديمة بلا نسخة = legacy v1 وتُحفظ كما هي
@@ -476,7 +538,7 @@ export class SettlementService {
         // يلزم للإرجاع الفيزيائي اللاحق (CR متقفل) وللتدقيق دون المساس باللقطة المالية.
         // شرط settlementId:null + فحص العدد: لو تغيرت حالة أوردر (أو اتقفل في عملية
         // متزامنة) بين القراءة والكتابة، لا يُحتسب في السجل ولا يُترك نصفه — تُرفض
-        // العملية كلها وتتراجع المعاملة.
+        // عملية هذا الشيت وتتراجع معاملته دون المساس بغيره.
         const okUpdated = await tx.order.updateMany({
           where: { id: { in: ids }, status: 'OK', settlementId: null },
           data: { status: 'COLLECTED', settlementId: record.id, previousStatus: 'OK' },
@@ -502,12 +564,48 @@ export class SettlementService {
           })),
         });
 
-        records.push({ ...record });
-        settledOrderIds.push(...ids);
-      }
-    });
+        return {
+          sheetNumber,
+          records: [{ ...record }],
+          settledOrderIds: [...ids],
+        };
+      });
+    };
 
-    return { records, settledOrderIds };
+    const sheets = [...bySheet.keys()];
+    // نطاق الشيت الواحد: السلوك القديم (يرمي عند الخطأ) حفاظا على المتعاقدين الحاليين.
+    if (sheets.length <= 1) {
+      const entry = [...bySheet.entries()][0];
+      if (!entry) {
+        throw new Error('لا توجد أوردرات مؤهلة للتقفيل في النطاق المحدد');
+      }
+      const r = await closeOneSheet(entry[0], entry[1]);
+      return {
+        results: [{ sheetNumber: r.sheetNumber, records: r.records, settledOrderIds: r.settledOrderIds }],
+        errors: [],
+        records: r.records,
+        settledOrderIds: r.settledOrderIds,
+      };
+    }
+
+    // الدفعة متعددة الشيتات: كل شيت ذري مستقل، والفشل يُبلَّغ لكل شيت على حدة.
+    const results: SheetCloseResult[] = [];
+    const errors: SheetCloseError[] = [];
+    for (const [sheetNumber, list] of bySheet) {
+      try {
+        const r = await closeOneSheet(sheetNumber, list);
+        results.push({ sheetNumber: r.sheetNumber, records: r.records, settledOrderIds: r.settledOrderIds });
+      } catch (err) {
+        const info = closeErrorInfo(err);
+        errors.push({ sheetNumber, error: info.message, code: info.code });
+      }
+    }
+    return {
+      results,
+      errors,
+      records: results.flatMap(r => r.records),
+      settledOrderIds: results.flatMap(r => r.settledOrderIds),
+    };
   }
 
   async list(filter: { sheetNumber?: string; companyId?: string }): Promise<Record<string, unknown>[]> {

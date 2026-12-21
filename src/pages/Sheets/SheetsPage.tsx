@@ -275,11 +275,13 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
               <div className="overflow-x-auto max-h-80 border border-zinc-200 rounded-lg">
                 <table className="w-full text-right text-xs">
                   <thead className="bg-[#efefec] text-zinc-700 font-bold">
-                    <tr>
+                      <tr>
                       <th className="p-2.5">البوليصة</th>
                       <th className="p-2.5">اسم العميل</th>
                       <th className="p-2.5">رقم التليفون</th>
                       <th className="p-2.5">العنوان</th>
+                      <th className="p-2.5 text-center">الحالة الحالية</th>
+                      <th className="p-2.5">المندوب الحالي</th>
                       <th className="p-2.5 text-center">السعر (COD)</th>
                       <th className="p-2.5 text-center">حذف</th>
                     </tr>
@@ -287,11 +289,13 @@ export const SheetsPage: React.FC<SheetsPageProps> = ({
                   <tbody className="divide-y divide-zinc-200">
                     {matchedOrders.map(o => (
                       <tr key={o.id} className="hover:bg-[#fbfbfa]">
-                        <td className="p-2.5 font-mono font-semibold text-zinc-800">{o.waybill}</td>
-                        <td className="p-2.5 font-bold">{o.customerName}</td>
-                        <td className="p-2.5 font-mono">{o.phone}</td>
-                        <td className="p-2.5 text-zinc-600">{o.address}</td>
-                        <td className="p-2.5 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
+                          <td className="p-2.5 font-mono font-semibold text-zinc-800">{o.waybill}</td>
+                          <td className="p-2.5 font-bold">{o.customerName}</td>
+                          <td className="p-2.5 font-mono">{o.phone}</td>
+                          <td className="p-2.5 text-zinc-600">{o.address}</td>
+                          <td className="p-2.5 text-center font-bold">{o.status}</td>
+                          <td className="p-2.5">{o.courierName || '-'}</td>
+                          <td className="p-2.5 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
                         <td className="p-2.5 text-center">
                           <button
                             type="button"

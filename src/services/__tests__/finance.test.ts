@@ -60,6 +60,46 @@ describe('finance mirror — same rules as server', () => {
     expect(f.companyDue).toBe(-25);
   });
 
+  it('FULL with missing collection counts zero and flags review (parity)', () => {
+    const f = computeOrderFinance(
+      makeOrder({ subStatus: 'FULL', collectedAmount: undefined, codAmount: 1000 }),
+      companies,
+      couriers
+    );
+    expect(f.outcome).toBe('FULL');
+    expect(f.collected).toBe(0);
+    expect(f.companyCommission).toBe(25);
+    expect(f.needsReview).toBe(true);
+  });
+
+  it('EXCHANGE with negative collection preserves the sign (parity)', () => {
+    const f = computeOrderFinance(
+      makeOrder({ subStatus: 'EXCHANGE', codAmount: 300, collectedAmount: -200 }),
+      companies,
+      couriers
+    );
+    expect(f.collected).toBe(-200);
+    expect(f.companyCommission).toBe(25);
+    expect(f.courierCommission).toBe(10);
+    expect(f.companyDue).toBe(-225);
+  });
+
+  it('EXCHANGE without replacement price falls back to original COD (parity)', () => {
+    const f = computeOrderFinance(
+      makeOrder({ subStatus: 'EXCHANGE', codAmount: 460, collectedAmount: undefined }),
+      companies,
+      couriers
+    );
+    expect(f.outcome).toBe('EXCHANGE');
+    expect(f.collected).toBe(460);
+    const zero = computeOrderFinance(
+      makeOrder({ subStatus: 'EXCHANGE', codAmount: 460, collectedAmount: 0 }),
+      companies,
+      couriers
+    );
+    expect(zero.collected).toBe(0);
+  });
+
   it('attribution prefers recorded deliverer; missing courier flagged', () => {
     const rec = computeOrderFinance(
       makeOrder({ deliveredByCourierId: 'k9', deliveredByCourierName: 'قديم' }),

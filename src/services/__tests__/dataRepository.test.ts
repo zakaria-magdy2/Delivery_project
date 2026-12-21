@@ -15,6 +15,8 @@ import {
   setCurrentUser,
   exportSnapshot,
   importSnapshot,
+  canDeleteCompanyLocal,
+  canDeleteCourierLocal,
 } from '../dataRepository';
 import { computeCompanyBlocks, filterSettlementOrders } from '../settlementCalc';
 import { companyCommissionOfOrder } from '../serverSettlements';
@@ -136,15 +138,26 @@ describe('canUpdateStatus', () => {
     expect(canUpdateStatus('COLLECTED', 'FOLLOW')).toBe(false);
   });
 
-  it('الأوكيه مسموح من أي حالة غير نهائية', () => {
+  it('الأوكيه مسموح من حالات ما قبل التسليم فقط (CR/الملغي عبر إعادة التفعيل)', () => {
     expect(canUpdateStatus('BL', 'OK')).toBe(true);
     expect(canUpdateStatus('OD', 'OK')).toBe(true);
     expect(canUpdateStatus('POSTPONED', 'OK')).toBe(true);
     expect(canUpdateStatus('FOLLOW', 'OK')).toBe(true);
-    expect(canUpdateStatus('CR', 'OK')).toBe(true);
-    expect(canUpdateStatus('CANCELLED', 'OK')).toBe(true);
+    expect(canUpdateStatus('CR', 'OK')).toBe(false);
+    expect(canUpdateStatus('CANCELLED', 'OK')).toBe(false);
+    expect(canUpdateStatus('CR', 'OD')).toBe(false);
+    expect(canUpdateStatus('CANCELLED', 'OD')).toBe(false);
     expect(canUpdateStatus('COLLECTED', 'OK')).toBe(false);
     expect(canUpdateStatus('RETURNED_TO_SENDER', 'OK')).toBe(false);
+  });
+
+  it('تصحيح OK الخاطئ مسموح للحالات غير النهائية (CANCELLED/POSTPONED/FOLLOW)', () => {
+    expect(canUpdateStatus('OK', 'CANCELLED')).toBe(true);
+    expect(canUpdateStatus('OK', 'POSTPONED')).toBe(true);
+    expect(canUpdateStatus('OK', 'FOLLOW')).toBe(true);
+    // النهائية المالية/التشغيلية المباشرة تبقى عبر مساراتها الرسمية
+    expect(canUpdateStatus('OK', 'BL')).toBe(false);
+    expect(canUpdateStatus('OK', 'OD')).toBe(false);
   });
 });
 
@@ -201,6 +214,24 @@ describe('Follow overdue rule', () => {
       isFollowOverdue({ status: 'OD', timeline: [{ title: 'متابعة (FOLLOW)', time: daysAgo(9) }] })
     ).toBe(false);
     expect(isFollowOverdue({ status: 'FOLLOW', timeline: [] })).toBe(false);
+  });
+
+  it('الحد صارم: 72 ساعة تماما غير مؤهلة، وثانية واحدة بعدها مؤهلة', () => {
+    const H = 3 * 24 * 60 * 60 * 1000;
+    const start = Date.now() - 10 * 24 * 60 * 60 * 1000;
+    const tl = [{ title: 'متابعة (FOLLOW)', time: new Date(start).toISOString() }];
+    // المساواة التامة (لا تجاوز) — غير مؤهلة
+    expect(isFollowOverdue({ status: 'FOLLOW', timeline: tl }, new Date(start + H))).toBe(false);
+    // تجاوز بثانية واحدة — مؤهلة
+    expect(isFollowOverdue({ status: 'FOLLOW', timeline: tl }, new Date(start + H + 1000))).toBe(true);
+  });
+
+  it('التاريخ التالف أو الغائب لا يؤهل الأوردر تلقائيا', () => {
+    expect(
+      isFollowOverdue({ status: 'FOLLOW', timeline: [{ title: 'متابعة (FOLLOW)', time: 'not-a-date' }] })
+    ).toBe(false);
+    expect(isFollowOverdue({ status: 'FOLLOW', timeline: [{ title: 'متابعة (FOLLOW)' }] })).toBe(false);
+    expect(isFollowOverdue({ status: 'FOLLOW' })).toBe(false);
   });
 });
 
@@ -260,6 +291,29 @@ describe('Settlement commission rules (local calc)', () => {
     expect(b.collectedTotal).toBe(0);
     expect(b.companyDue).toBe(-40);
     expect(b.cancelledCount).toBe(1);
+  });
+
+  it('FULL بمبلغ مفقود: صفر + مراجعة (لا COD صامت)', () => {
+    const [b] = computeCompanyBlocks(
+      [base({ id: 'a', waybill: 'A', subStatus: 'FULL', collectedAmount: undefined, codAmount: 1000 })],
+      companies,
+      couriers
+    );
+    expect(b.ordersCount).toBe(1);
+    expect(b.collectedTotal).toBe(0);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.reviewCount).toBe(1);
+  });
+
+  it('الاستبدال السالب: الإشارة محفوظة في المحصل والصافي', () => {
+    const [b] = computeCompanyBlocks(
+      [base({ id: 'a', waybill: 'A', subStatus: 'EXCHANGE', codAmount: 300, collectedAmount: -200 })],
+      companies,
+      couriers
+    );
+    expect(b.collectedTotal).toBe(-200);
+    expect(b.companyCommissionTotal).toBe(40);
+    expect(b.companyDue).toBe(-240);
   });
 
   it('صافي الشركة السالب يبقى كما هو بدون حد أدنى', () => {
@@ -509,3 +563,390 @@ const saveFixture = () => {
   localStorage.setItem('sh_sheets_v7', JSON.stringify([makeSheet('1')]));
   localStorage.setItem('sh_archive_v7', JSON.stringify([]));
 };
+
+describe('النسخ الاحتياطي v2 — التسويات والمرتجعات', () => {
+  const readJson = (key: string): unknown => JSON.parse(localStorage.getItem(key) || 'null');
+
+  const seedFullState = () => {
+    const settledOrder = makeOrder('EGY-S', { id: 'o-settled', status: 'COLLECTED', settlementId: 'st-1' });
+    const openOrder = makeOrder('EGY-O', { id: 'o-open' });
+    localStorage.setItem('sh_orders_v7', JSON.stringify([settledOrder, openOrder]));
+    localStorage.setItem('sh_companies_v7', JSON.stringify([{ id: 'c1', name: 'كعبو', createdAt: 'x' }]));
+    localStorage.setItem(
+      'sh_couriers_v7',
+      JSON.stringify([{ id: 'x', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }])
+    );
+    localStorage.setItem('sh_sheets_v7', JSON.stringify([makeSheet('1')]));
+    localStorage.setItem('sh_archive_v7', JSON.stringify([]));
+    localStorage.setItem('sh_zones_v7', JSON.stringify(['ز1']));
+    localStorage.setItem(
+      'sh_settlements_v7',
+      JSON.stringify([{ id: 'st-1', sheetNumber: '1', companyName: 'كعبو', ordersCount: 1 }])
+    );
+    localStorage.setItem(
+      'sh_returns_v7',
+      JSON.stringify([
+        {
+          id: 'rt-1',
+          orderId: 'o-open',
+          companyName: 'كعبو',
+          reason: 'CR',
+          status: 'Pending',
+          selectedAt: '2026-01-01',
+          createdAt: '2026-01-01',
+        },
+      ])
+    );
+  };
+
+  it('يصدّر ويستعيد تسوية مكتملة مع بقاء مرجعها', () => {
+    seedFullState();
+    const snap = exportSnapshot();
+    expect(snap.version).toBe(2);
+    expect(snap.settlements).toHaveLength(1);
+    expect(snap.zones).toEqual(['ز1']);
+
+    localStorage.clear();
+    const result = importSnapshot(snap);
+    expect(result.ok).toBe(true);
+
+    const settlements = readJson('sh_settlements_v7') as Array<Record<string, unknown>>;
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0].id).toBe('st-1');
+    const orders = readJson('sh_orders_v7') as Array<{ id: string; settlementId?: string }>;
+    expect(orders.find(o => o.id === 'o-settled')?.settlementId).toBe('st-1');
+    expect(result.message).not.toContain('إصلاح');
+  });
+
+  it('يصدّر ويستعيد مرتجعا مرتبطا بأوردر', () => {
+    seedFullState();
+    const snap = exportSnapshot();
+    localStorage.clear();
+    const result = importSnapshot(snap);
+    expect(result.ok).toBe(true);
+
+    const returns = readJson('sh_returns_v7') as Array<Record<string, unknown>>;
+    expect(returns).toHaveLength(1);
+    expect(returns[0]).toMatchObject({ id: 'rt-1', orderId: 'o-open', status: 'Pending' });
+    const orders = readJson('sh_orders_v7') as Array<{ id: string }>;
+    expect(orders.some(o => o.id === 'o-open')).toBe(true);
+  });
+
+  it('يستعيد نسخة قديمة (v1) مع الحفاظ على التسويات والمناطق الحالية', () => {
+    seedFullState();
+    // نسخة قديمة: بلا zones/settlements/returns. تُبقي أوردر o-open حيا حتى لا
+    // يُتقلم مرتجع rt-1 الحالي (اختبار التقليم منفصل أدناه).
+    const oldSnap = {
+      app: 'express-logistics-system',
+      version: 1,
+      exportedAt: '2026-01-01',
+      companies: [{ id: 'c1', name: 'كعبو', createdAt: 'x' }],
+      orders: [
+        makeOrder('EGY-OLD', { id: 'o-old', status: 'COLLECTED', settlementId: 'st-1' }),
+        makeOrder('EGY-O', { id: 'o-open' }),
+      ],
+      couriers: [{ id: 'x', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }],
+      sheets: [makeSheet('1')],
+      archive: [],
+    };
+    const result = importSnapshot(oldSnap);
+    expect(result.ok).toBe(true);
+
+    // الأقسام غير المغطاة تبقى كما هي
+    expect(readJson('sh_settlements_v7')).toHaveLength(1);
+    expect(readJson('sh_returns_v7')).toHaveLength(1);
+    expect(readJson('sh_zones_v7')).toEqual(['ز1']);
+    // المرجع السليم لم يُمس
+    const orders = readJson('sh_orders_v7') as Array<{ id: string; settlementId?: string }>;
+    expect(orders.find(o => o.id === 'o-old')?.settlementId).toBe('st-1');
+    expect(result.message).not.toContain('إصلاح');
+  });
+
+  it('يصفّر المرجع المعلّق فقط ويُبقي السليم عند نقص البيانات', () => {
+    seedFullState();
+    const oldSnap = {
+      app: 'express-logistics-system',
+      version: 1,
+      exportedAt: '2026-01-01',
+      companies: [{ id: 'c1', name: 'كعبو', createdAt: 'x' }],
+      orders: [makeOrder('EGY-GHOST', { id: 'o-ghost', status: 'COLLECTED', settlementId: 'ghost-st' })],
+      couriers: [{ id: 'x', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }],
+      sheets: [makeSheet('1')],
+      archive: [],
+    };
+    // أفرغ التسويات الحالية حتى يصبح المرجع معلقا فعلا
+    localStorage.setItem('sh_settlements_v7', JSON.stringify([]));
+    const result = importSnapshot(oldSnap);
+    expect(result.ok).toBe(true);
+
+    const orders = readJson('sh_orders_v7') as Array<{ id: string; settlementId?: string }>;
+    expect(orders.find(o => o.id === 'o-ghost')?.settlementId).toBeUndefined();
+    expect(result.message).toContain('إصلاح');
+  });
+
+  it('يرفض النسخة التالفة دون مساس بالبيانات الحالية', () => {
+    seedFullState();
+    const dumpBefore = [
+      'sh_companies_v7',
+      'sh_orders_v7',
+      'sh_couriers_v7',
+      'sh_sheets_v7',
+      'sh_archive_v7',
+      'sh_zones_v7',
+      'sh_settlements_v7',
+      'sh_returns_v7',
+    ].map(k => localStorage.getItem(k));
+
+    const base = exportSnapshot();
+    const corruptVariants: unknown[] = [
+      { foo: 'bar' },
+      null,
+      'not-an-object',
+      { ...base, orders: 'nope' },
+      { ...base, settlements: 'nope' },
+      { ...base, returns: [{ id: 'x' }] },
+      { ...base, zones: [42] },
+    ];
+    for (const bad of corruptVariants) {
+      expect(importSnapshot(bad).ok).toBe(false);
+    }
+
+    const dumpAfter = [
+      'sh_companies_v7',
+      'sh_orders_v7',
+      'sh_couriers_v7',
+      'sh_sheets_v7',
+      'sh_archive_v7',
+      'sh_zones_v7',
+      'sh_settlements_v7',
+      'sh_returns_v7',
+    ].map(k => localStorage.getItem(k));
+    expect(dumpAfter).toEqual(dumpBefore);
+  });
+
+  it('العلاقات سليمة بعد الاستعادة: كل مرجع يقابله سجل', () => {
+    seedFullState();
+    // أضف مرجعا معلقا ومرتجعا يتيما فوق الحالة السليمة
+    const orders = readJson('sh_orders_v7') as Array<Record<string, unknown>>;
+    orders.push({ ...makeOrder('EGY-D'), id: 'o-dangling', settlementId: 'nope-st' } as never);
+    localStorage.setItem('sh_orders_v7', JSON.stringify(orders));
+    const returns = readJson('sh_returns_v7') as Array<Record<string, unknown>>;
+    returns.push({
+      id: 'rt-orphan',
+      orderId: 'no-such-order',
+      companyName: 'كعبو',
+      reason: 'CR',
+      status: 'Pending',
+      selectedAt: '2026-01-01',
+      createdAt: '2026-01-01',
+    });
+    localStorage.setItem('sh_returns_v7', JSON.stringify(returns));
+
+    const snap = exportSnapshot();
+    localStorage.clear();
+    const result = importSnapshot(snap);
+    expect(result.ok).toBe(true);
+
+    const settlements = readJson('sh_settlements_v7') as Array<{ id: string }>;
+    const settledIds = new Set(settlements.map(s => s.id));
+    const restoredOrders = readJson('sh_orders_v7') as Array<{ id: string; settlementId?: string }>;
+    for (const o of restoredOrders) {
+      expect(!o.settlementId || settledIds.has(o.settlementId)).toBe(true);
+    }
+    const restoredReturns = readJson('sh_returns_v7') as Array<{ id: string; orderId: string }>;
+    const orderIds = new Set(restoredOrders.map(o => o.id));
+    for (const r of restoredReturns) {
+      expect(orderIds.has(r.orderId)).toBe(true);
+    }
+    expect(restoredReturns.some(r => r.id === 'rt-orphan')).toBe(false);
+    expect(result.message).toContain('إصلاح');
+  });
+});
+
+describe('النسخ الاحتياطي — تقفيلات الشيتات وتوريدات الشركات', () => {
+  const readJson = (key: string): unknown => JSON.parse(localStorage.getItem(key) || 'null');
+
+  const seedSupplyState = () => {
+    const supplied = makeOrder('EGY-SP', { id: 'o-supplied', status: 'COLLECTED', supplyId: 'sp-1' });
+    const open = makeOrder('EGY-O2', { id: 'o-open2' });
+    localStorage.setItem('sh_orders_v7', JSON.stringify([supplied, open]));
+    localStorage.setItem('sh_companies_v7', JSON.stringify([{ id: 'c1', name: 'كعبو', createdAt: 'x' }]));
+    localStorage.setItem(
+      'sh_couriers_v7',
+      JSON.stringify([{ id: 'x', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }])
+    );
+    localStorage.setItem('sh_sheets_v7', JSON.stringify([]));
+    localStorage.setItem('sh_archive_v7', JSON.stringify([]));
+    localStorage.setItem('sh_zones_v7', JSON.stringify([]));
+    localStorage.setItem('sh_settlements_v7', JSON.stringify([]));
+    localStorage.setItem('sh_returns_v7', JSON.stringify([]));
+    localStorage.setItem(
+      'sh_company_supplies_v7',
+      JSON.stringify([{ id: 'sp-1', companyName: 'كعبو', status: 'Completed', proceedsTotal: 100 }])
+    );
+  };
+
+  it('يصدّر ويستعيد التوريدات مع بقاء مراجعها (تقفيلات الشيتات أُزيلت §9)', () => {
+    seedSupplyState();
+    const snap = exportSnapshot();
+    expect(snap.companySupplies).toHaveLength(1);
+    expect(snap.sheetClosures).toBeUndefined();
+
+    localStorage.clear();
+    const result = importSnapshot(snap);
+    expect(result.ok).toBe(true);
+
+    const supplies = readJson('sh_company_supplies_v7') as Array<Record<string, unknown>>;
+    expect(supplies).toHaveLength(1);
+    const orders = readJson('sh_orders_v7') as Array<{ id: string; supplyId?: string }>;
+    expect(orders.find(o => o.id === 'o-supplied')?.supplyId).toBe('sp-1');
+    expect(result.message).not.toContain('إصلاح');
+  });
+
+  it('نسخة قديمة تحوي تقفيلات شيتات تُقبل ويُتجاهل قسمها مع التنبيه', () => {
+    seedSupplyState();
+    const snap = exportSnapshot() as unknown as Record<string, unknown>;
+    const legacy = {
+      ...snap,
+      sheetClosures: [{ id: 'sc-1', sheetNumber: '5', version: 1, status: 'Closed' }],
+    };
+    localStorage.clear();
+    const result = importSnapshot(legacy);
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain('مُتجاهَل');
+  });
+
+  it('يصفّر supplyId المعلّق فقط ويُبقي السليم', () => {
+    seedSupplyState();
+    // أوردر بمرجع توريد لا سجل له + أوردر سليم
+    const orders = readJson('sh_orders_v7') as Array<Record<string, unknown>>;
+    orders.push({ ...makeOrder('EGY-GHOST-SP', { id: 'o-ghost-sp', status: 'COLLECTED', supplyId: 'ghost-sp' }) } as never);
+    localStorage.setItem('sh_orders_v7', JSON.stringify(orders));
+
+    const snap = exportSnapshot();
+    localStorage.clear();
+    const result = importSnapshot(snap);
+    expect(result.ok).toBe(true);
+
+    const restored = readJson('sh_orders_v7') as Array<{ id: string; supplyId?: string }>;
+    expect(restored.find(o => o.id === 'o-ghost-sp')?.supplyId).toBeUndefined();
+    expect(restored.find(o => o.id === 'o-supplied')?.supplyId).toBe('sp-1');
+    expect(result.message).toContain('إصلاح');
+  });
+
+  it('نسخة قديمة بلا قسمي التوريد/التقفيل تُبقي البيانات الحالية لهما', () => {
+    seedSupplyState();
+    const oldSnap = {
+      app: 'express-logistics-system',
+      version: 1,
+      exportedAt: '2026-01-01',
+      companies: [{ id: 'c1', name: 'كعبو', createdAt: 'x' }],
+      orders: [makeOrder('EGY-O2', { id: 'o-open2' })],
+      couriers: [{ id: 'x', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }],
+      sheets: [],
+      archive: [],
+    };
+    const result = importSnapshot(oldSnap);
+    expect(result.ok).toBe(true);
+    // القسم غير المغطى يبقى كما هو — لا مسح
+    expect(readJson('sh_company_supplies_v7')).toHaveLength(1);
+  });
+
+  it('يرفض قسم توريدات تالف البنية دون مساس بالبيانات الحالية', () => {
+    seedSupplyState();
+    const before = localStorage.getItem('sh_company_supplies_v7');
+    const snap = exportSnapshot() as unknown as Record<string, unknown>;
+    expect(importSnapshot({ ...snap, companySupplies: 'nope' }).ok).toBe(false);
+    expect(importSnapshot({ ...snap, sheetClosures: [42] }).ok).toBe(false);
+    expect(localStorage.getItem('sh_company_supplies_v7')).toBe(before);
+  });
+});
+
+describe('حراس الحذف المحلي (شركة/مندوب)', () => {
+  const base = () => ({
+    companies: [{ id: 'c1', name: 'كعبو', createdAt: 'x' }],
+    couriers: [{ id: 'k1', name: 'مندوب', phone: '0', zone: 'ز', commission: 20 }],
+    orders: [] as OrderItem[],
+    archive: [] as OrderItem[],
+    sheets: [] as SheetItem[],
+    settlements: [] as Record<string, unknown>[],
+    supplies: [] as Record<string, unknown>[],
+  });
+
+  it('يمنع حذف شركة مرتبطة (معرف/اسم/أرشيف/تسوية/توريد/شيت) ويسمح بالنظيفة', () => {
+    const withOrder = { ...base(), orders: [makeOrder('EGY-1', { companyId: 'c1' })] };
+    const r1 = canDeleteCompanyLocal({ ...withOrder, companyId: 'c1' });
+    expect(r1.ok).toBe(false);
+    expect(r1.reason).toContain('لا يمكن حذف الشركة لأنها مرتبطة بأوردرات موجودة');
+    const nameLinked = { ...base(), orders: [makeOrder('EGY-2', { companyId: undefined, companyName: 'كعبو' })] };
+    expect(canDeleteCompanyLocal({ ...nameLinked, companyId: 'c1' }).ok).toBe(false);
+    const archived = { ...base(), archive: [makeOrder('EGY-3', { companyId: 'c1', status: 'COLLECTED' })] };
+    expect(canDeleteCompanyLocal({ ...archived, companyId: 'c1' }).ok).toBe(false);
+    const settled = { ...base(), settlements: [{ id: 'st', companyName: 'كعبو' }] };
+    expect(canDeleteCompanyLocal({ ...settled, companyId: 'c1' }).ok).toBe(false);
+    const supplied = { ...base(), supplies: [{ id: 'sp', companyId: 'c1' }] };
+    expect(canDeleteCompanyLocal({ ...supplied, companyId: 'c1' }).ok).toBe(false);
+    const withSheet = { ...base(), sheets: [{ ...makeSheet('9'), companyId: 'c1' }] };
+    expect(canDeleteCompanyLocal({ ...withSheet, companyId: 'c1' }).ok).toBe(false);
+    expect(canDeleteCompanyLocal({ ...base(), companyId: 'c1' })).toMatchObject({ ok: true });
+    expect(canDeleteCompanyLocal({ ...base(), companyId: 'nope' }).ok).toBe(false);
+  });
+
+  it('يمنع حذف مندوب مرتبط (إسناد/تسليم محفوظ/أرشيف/شيت) ويسمح بالنظيف', () => {
+    const assigned = { ...base(), orders: [makeOrder('EGY-1', { courierId: 'k1' })] };
+    expect(canDeleteCourierLocal({ ...assigned, courierId: 'k1' }).ok).toBe(false);
+    const attributed = { ...base(), orders: [makeOrder('EGY-2', { deliveredByCourierId: 'k1' })] };
+    const r = canDeleteCourierLocal({ ...attributed, courierId: 'k1' });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain('إسناد تسليم محفوظ');
+    const withSheet = { ...base(), sheets: [{ ...makeSheet('9'), courierId: 'k1' }] };
+    expect(canDeleteCourierLocal({ ...withSheet, courierId: 'k1' }).ok).toBe(false);
+    expect(canDeleteCourierLocal({ ...base(), courierId: 'k1' })).toMatchObject({ ok: true });
+  });
+});
+
+describe('bulkImportOrders منع التكرار المحلي', () => {
+  it('إعادة الاستيراد لا تكرر ولا ترجع الحالة (BL/OK/CR تبقى كما هي)', () => {
+    const current = [
+      makeOrder('EGY-1', { status: 'OK', collectedAmount: 100 }),
+      makeOrder('EGY-2', { status: 'CR' }),
+    ];
+    const incoming = [
+      makeOrder('EGY-1', { status: 'BL', customerName: 'محدث' }),
+      makeOrder('EGY-2', { status: 'BL' }),
+      makeOrder('EGY-3', { status: 'BL' }),
+    ];
+    const result = bulkImportOrders(current, incoming);
+    expect(result.added).toBe(1);
+    expect(result.updated).toBe(2);
+    expect(result.skipped).toBe(0);
+    const byId = new Map(result.orders.map(o => [o.waybill, o]));
+    expect(byId.get('EGY-1')?.status).toBe('OK');
+    expect(byId.get('EGY-1')?.collectedAmount).toBe(100);
+    expect(byId.get('EGY-1')?.customerName).toBe('محدث');
+    expect(byId.get('EGY-2')?.status).toBe('CR');
+    expect(result.orders.filter(o => o.waybill === 'EGY-1')).toHaveLength(1);
+  });
+
+  it('المفتاح بعد القص وتوحيد الحالة (مسافة/حالة مختلفة = نفس الأوردر)', () => {
+    const current = [makeOrder('WB-1')];
+    const result = bulkImportOrders(current, [makeOrder('  wb-1  ', { customerName: 'X' })]);
+    expect(result.added).toBe(0);
+    expect(result.updated).toBe(1);
+    expect(result.orders).toHaveLength(1);
+  });
+
+  it('يتخطى المتقفل والطرفي مع سبب ولا يمسهما', () => {
+    const current = [
+      makeOrder('EGY-S', { status: 'COLLECTED', settlementId: 'st-1' }),
+      makeOrder('EGY-T', { status: 'RETURNED_TO_SENDER' }),
+    ];
+    const result = bulkImportOrders(current, [makeOrder('EGY-S'), makeOrder('EGY-T'), makeOrder('EGY-N')]);
+    expect(result.added).toBe(1);
+    expect(result.skipped).toBe(2);
+    expect(result.errors.length).toBe(2);
+    const byId = new Map(result.orders.map(o => [o.waybill, o]));
+    expect(byId.get('EGY-S')?.settlementId).toBe('st-1');
+    expect(byId.get('EGY-T')?.status).toBe('RETURNED_TO_SENDER');
+  });
+});

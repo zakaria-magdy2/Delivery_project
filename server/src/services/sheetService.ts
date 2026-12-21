@@ -100,7 +100,7 @@ export class SheetService {
     });
   }
 
-  // الأوردرات المتقفلة لا يعاد تعيينها لشيت/مندوب آخر من أي مسار
+  // الأوردرات المتقفلة أو داخل إقفال شركة سارٍ لا يعاد تعيينها لشيت/مندوب آخر من أي مسار
   private async assertNoSettledOrders(
     tx: Prisma.TransactionClient,
     idsToUpdate: string[]
@@ -108,14 +108,135 @@ export class SheetService {
     if (idsToUpdate.length === 0) return;
     const settled = await tx.order.findFirst({
       where: {
-        OR: [{ id: { in: idsToUpdate } }, { waybill: { in: idsToUpdate } }],
-        settlementId: { not: null },
+        AND: [
+          { OR: [{ id: { in: idsToUpdate } }, { waybill: { in: idsToUpdate } }] },
+          { OR: [{ settlementId: { not: null } }, { supplyId: { not: null } }, { closureId: { not: null } }] },
+        ],
       },
       select: { waybill: true },
     });
     if (settled) {
       throw new ValidationError(
-        `لا يمكن إسناد بوليصة [${settled.waybill}] لشيت آخر بعد تقفيل حسابها`
+        `لا يمكن إسناد بوليصة [${settled.waybill}] لشيت آخر بعد تقفيل حسابها أو إقفالها (أبطل الإقفال أولا)`
+      );
+    }
+  }
+
+  /**
+   * إسناد أوردرات لشيت (إنشاء/تحديث) — القواعد الكاملة في مكان واحد:
+   * - مرفوض: المتقفل/المورَّد، CR، وأي أوردر (عدا الملغي) مسند لمندوب آخر —
+   *   الأخير يُنقل عبر النقل بين الشيتات أولا (خطأ واضح يذكر المندوب).
+   * - الملغي (CANCELLED) مسموح هنا فقط: إعادة توزيع صريحة بشيت ومندوب —
+   *   يتحول OD مع حفظ previousStatus وحدث رحلة مميز. المورَّد/المسوَّى مرفوض أعلاه.
+   * - العضوية تُصان ذريا: قائمة الشيت الجديد تُكتب، وتُمسح المعرفات من كل
+   *   الشيتات الأخرى (منع التكرار والعضوية الشبح).
+   */
+  private async assignOrdersToSheet(
+    tx: Prisma.TransactionClient,
+    sheet: { sheetNumber: string; courierId: string; courierName: string },
+    rawIds: string[],
+    userName?: string
+  ): Promise<void> {
+    const ids = [...new Set(rawIds.map(s => String(s).trim()).filter(Boolean))];
+    if (ids.length === 0) return;
+
+    const rows = await tx.order.findMany({
+      where: { OR: [{ id: { in: ids } }, { waybill: { in: ids } }] },
+      select: { id: true, waybill: true, status: true, courierId: true, courierName: true, settlementId: true, supplyId: true, closureId: true },
+    });
+    const byId = new Map(rows.map(r => [r.id, r]));
+    const byWaybill = new Map(rows.map(r => [r.waybill.toUpperCase(), r]));
+    const matched = ids.map(k => byId.get(k) || byWaybill.get(k.toUpperCase()));
+    const missingIdx = matched.map((m, i) => (m ? -1 : i)).filter(i => i >= 0);
+    if (missingIdx.length > 0) {
+      throw new ValidationError(
+        `بوالص غير مسجلة بالنظام: ${missingIdx.map(i => ids[i]).join('، ')}`
+      );
+    }
+    const found = matched as NonNullable<(typeof matched)[number]>[];
+
+    const settled = found.find(o => o.settlementId || o.supplyId || o.closureId);
+    if (settled) {
+      throw new ValidationError(
+        `لا يمكن إسناد بوليصة [${settled.waybill}] لشيت آخر بعد تقفيل حسابها أو إقفالها (أبطل الإقفال أولا)`
+      );
+    }
+    const cr = found.find(o => o.status === 'CR');
+    if (cr) {
+      throw new ValidationError(`بوليصة [${cr.waybill}] بحالة [CR] لا تُسند لشيت تسليم`);
+    }
+    const taken = found.find(
+      o => o.status !== 'CANCELLED' && o.courierId && sheet.courierId && o.courierId !== sheet.courierId
+    );
+    if (taken) {
+      throw new ValidationError(
+        `البوليصة [${taken.waybill}] مسندة بالفعل للمندوب [${taken.courierName || 'آخر'}] — انقلها عبر النقل بين الشيتات أولا ولا تضفها لشيت مندوب آخر`
+      );
+    }
+
+    const matchedIds = found.map(o => o.id);
+    const cancelledIds = found.filter(o => o.status === 'CANCELLED').map(o => o.id);
+    const normalIds = matchedIds.filter(id => !cancelledIds.includes(id));
+
+    // عضوية الشيت الجديد + تنظيف كل الشيتات الأخرى ذريا
+    await tx.sheet.update({
+      where: { sheetNumber: sheet.sheetNumber },
+      data: { orderIdsJson: JSON.stringify(matchedIds) },
+    });
+    const others = await tx.sheet.findMany({
+      where: { sheetNumber: { not: sheet.sheetNumber } },
+      select: { sheetNumber: true, orderIdsJson: true },
+    });
+    for (const s of others) {
+      let list: string[] = [];
+      try {
+        list = JSON.parse(s.orderIdsJson || '[]');
+      } catch {
+        list = [];
+      }
+      if (list.some(id => matchedIds.includes(String(id)))) {
+        await tx.sheet.update({
+          where: { sheetNumber: s.sheetNumber },
+          data: { orderIdsJson: JSON.stringify(list.filter(id => !matchedIds.includes(String(id)))) },
+        });
+      }
+    }
+
+    if (normalIds.length > 0) {
+      await tx.order.updateMany({
+        where: { id: { in: normalIds } },
+        data: {
+          sheetNumber: sheet.sheetNumber,
+          courierId: sheet.courierId,
+          courierName: sheet.courierName,
+          status: 'OD',
+        },
+      });
+      await this.logDistribution(
+        tx,
+        normalIds,
+        `ضرب على المندوب (${sheet.courierName})`,
+        `شيت رقم ${sheet.sheetNumber}`,
+        userName
+      );
+    }
+    if (cancelledIds.length > 0) {
+      await tx.order.updateMany({
+        where: { id: { in: cancelledIds } },
+        data: {
+          sheetNumber: sheet.sheetNumber,
+          courierId: sheet.courierId,
+          courierName: sheet.courierName,
+          status: 'OD',
+          previousStatus: 'CANCELLED',
+        },
+      });
+      await this.logDistribution(
+        tx,
+        cancelledIds,
+        `إعادة التوزيع بعد الإلغاء — شيت ${sheet.sheetNumber} (${sheet.courierName})`,
+        `أُعيدت للتوزيع من حالة ملغي صراحة عبر الشيت`,
+        userName
       );
     }
   }
@@ -126,30 +247,12 @@ export class SheetService {
       const idsToUpdate: string[] = orderIds && orderIds.length > 0
         ? orderIds
         : JSON.parse(sheet.orderIdsJson || '[]');
-      await this.assertNoSettledOrders(tx, idsToUpdate);
-      if (idsToUpdate.length > 0) {
-        await tx.order.updateMany({
-          where: {
-            OR: [
-              { id: { in: idsToUpdate } },
-              { waybill: { in: idsToUpdate } },
-            ],
-          },
-          data: {
-            sheetNumber: sheet.sheetNumber,
-            courierId: sheet.courierId,
-            courierName: sheet.courierName,
-            status: 'OD',
-          },
-        });
-        await this.logDistribution(
-          tx,
-          idsToUpdate,
-          `ضرب على المندوب (${sheet.courierName})`,
-          `شيت رقم ${sheet.sheetNumber}`,
-          userName
-        );
-      }
+      await this.assignOrdersToSheet(
+        tx,
+        { sheetNumber: sheet.sheetNumber, courierId: sheet.courierId, courierName: sheet.courierName },
+        idsToUpdate,
+        userName
+      );
       return sheet;
     });
   }
@@ -168,30 +271,12 @@ export class SheetService {
       const idsToUpdate: string[] = orderIds && orderIds.length > 0
         ? orderIds
         : JSON.parse(sheet.orderIdsJson || '[]');
-      await this.assertNoSettledOrders(tx, idsToUpdate);
-      if (idsToUpdate.length > 0) {
-        await tx.order.updateMany({
-          where: {
-            OR: [
-              { id: { in: idsToUpdate } },
-              { waybill: { in: idsToUpdate } },
-            ],
-          },
-          data: {
-            sheetNumber: sheet.sheetNumber,
-            courierId: sheet.courierId,
-            courierName: sheet.courierName,
-            status: 'OD',
-          },
-        });
-        await this.logDistribution(
-          tx,
-          idsToUpdate,
-          `ضرب على المندوب (${sheet.courierName})`,
-          `شيت رقم ${sheet.sheetNumber}`,
-          userName
-        );
-      }
+      await this.assignOrdersToSheet(
+        tx,
+        { sheetNumber: sheet.sheetNumber, courierId: sheet.courierId, courierName: sheet.courierName },
+        idsToUpdate,
+        userName
+      );
       return sheet;
     });
   }
@@ -200,15 +285,83 @@ export class SheetService {
     return prisma.sheet.update({ where: { id }, data });
   }
 
+  /**
+   * إعادة كتابة عضوية الشيت (قائمة الأوردرات) ذريا مع نفس حماية الإسناد:
+   * فك المتقفل/المورَّد مرفوض، وإدخال CR/CANCELLED مرفوض، والمعرفات المضافة
+   * تُمسح من كل الشيتات الأخرى (منع العضوية الشبح والتكرار عبر الشيتات).
+   */
+  async rewriteMembership(sheetId: string, orderIds: string[]): Promise<Record<string, unknown>> {
+    return prisma.$transaction(async tx => {
+      const current = await tx.sheet.findUnique({ where: { id: sheetId } });
+      if (!current) {
+        throw new ValidationError('الشيت غير موجود');
+      }
+      const before = new Set<string>(JSON.parse(current.orderIdsJson || '[]'));
+      const after = new Set<string>(orderIds);
+      const detached = [...before].filter(x => !after.has(x));
+      const attached = [...after].filter(x => !before.has(x));
+      if (detached.length > 0 || attached.length > 0) {
+        const touched = await tx.order.findMany({
+          where: { id: { in: [...detached, ...attached] } },
+          select: { id: true, waybill: true, settlementId: true, supplyId: true, closureId: true, status: true },
+        });
+        const byId = new Map(touched.map(o => [o.id, o]));
+        const badDetached = detached.filter(
+          oid => byId.get(oid)?.settlementId || byId.get(oid)?.supplyId || byId.get(oid)?.closureId
+        );
+        if (badDetached.length > 0) {
+          throw new ValidationError(
+            `لا يمكن فك أوردرات متقفل حسابها أو مورَّدة أو داخل إقفال من الشيت: ${badDetached.map(oid => byId.get(oid)?.waybill || oid).join('، ')}`
+          );
+        }
+        const badAttached = attached.filter(oid => {
+          const o = byId.get(oid);
+          return o && (o.settlementId || o.supplyId || o.closureId || o.status === 'CR' || o.status === 'CANCELLED');
+        });
+        if (badAttached.length > 0) {
+          throw new ValidationError(
+            `لا يمكن إدخال أوردرات متقفلـة أو مورَّدة أو داخل إقفال أو نهائية (CR/ملغي) للشيت: ${badAttached.map(oid => byId.get(oid)?.waybill || oid).join('، ')}`
+          );
+        }
+        // تنظيف الشيتات الأخرى من المعرفات المضافة حديثا
+        if (attached.length > 0) {
+          const others = await tx.sheet.findMany({
+            where: { id: { not: sheetId } },
+            select: { id: true, orderIdsJson: true },
+          });
+          for (const s of others) {
+            let list: string[] = [];
+            try {
+              list = JSON.parse(s.orderIdsJson || '[]');
+            } catch {
+              list = [];
+            }
+            if (list.some(lid => attached.includes(String(lid)))) {
+              await tx.sheet.update({
+                where: { id: s.id },
+                data: { orderIdsJson: JSON.stringify(list.filter(lid => !attached.includes(String(lid)))) },
+              });
+            }
+          }
+        }
+      }
+      const sheet = await tx.sheet.update({
+        where: { id: sheetId },
+        data: { orderIdsJson: JSON.stringify(orderIds) },
+      });
+      return sheet as unknown as Record<string, unknown>;
+    });
+  }
+
   async delete(id: string) {
     return prisma.$transaction(async (tx) => {
       const sheet = await tx.sheet.findUnique({ where: { id } });
       if (!sheet) throw new Error('الشيت غير موجود');
 
       // Unlink orders before deleting sheet — preserve courier info.
-      // الأوردرات المتقفلة تحتفظ برقم شيتها دائما (مرجع السجل المالي) ولا تُفك
+      // الأوردرات المتقفلة أو المورَّدة تحتفظ برقم شيتها دائما (مرجع السجل المالي) ولا تُفك
       await tx.order.updateMany({
-        where: { sheetNumber: sheet.sheetNumber, settlementId: null },
+        where: { sheetNumber: sheet.sheetNumber, settlementId: null, supplyId: null, closureId: null },
         data: { sheetNumber: null },
       });
 
@@ -288,14 +441,14 @@ export class SheetService {
         throw new ValidationError('لا توجد أوردرات صالحة للنقل');
       }
 
-      // لا يجوز نقل أوردر متقفل حسابه بدون تسوية مالية صريحة
+      // لا يجوز نقل أوردر متقفل حسابه أو مورَّد أو داخل إقفال بدون تسوية مالية صريحة
       const settled = await tx.order.findMany({
-        where: { id: { in: validOrderIds }, settlementId: { not: null } },
+        where: { id: { in: validOrderIds }, OR: [{ settlementId: { not: null } }, { supplyId: { not: null } }, { closureId: { not: null } }] },
         select: { waybill: true },
       });
       if (settled.length > 0) {
         throw new ValidationError(
-          `لا يمكن نقل أوردرات متقفل حسابها: ${settled.map(o => o.waybill).join('، ')}`
+          `لا يمكن نقل أوردرات متقفل حسابها أو داخل إقفال: ${settled.map(o => o.waybill).join('، ')}`
         );
       }
 

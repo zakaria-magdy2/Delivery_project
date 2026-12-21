@@ -49,6 +49,8 @@ export interface OrderFinanceInput {
   deliveredByCourierId?: string | null;
   deliveredByCourierName?: string | null;
   settlementId?: string | null;
+  /** مرجع توريد الشركة الجديد — منفصل عن settlementId التاريخي، لا يغيّر معناه. */
+  supplyId?: string | null;
 }
 
 export interface OrderFinance {
@@ -69,8 +71,10 @@ export interface OrderFinance {
   attributionSource: AttributionSource;
   /** صافي الشركة لهذا الأوردر = المحصل − عمولة الشركة (قد يكون سالبا). */
   companyDue: number;
-  /** true إذا كان الأوردر داخل تسوية مغلقة. */
+  /** true إذا كان الأوردر داخل تسوية مغلقة (المعنى التاريخي — settlementId فقط). */
   isSettled: boolean;
+  /** true إذا كان الأوردر ضمن توريد شركة مسجل (supplyId) — منفصل عن isSettled. */
+  isSupplied: boolean;
   /** true إذا اكتمل إرجاعه فيزيائيا (لا يعكس العمولات — للعرض فقط). */
   isReturned: boolean;
   /** true إذا احتاج مراجعة بشرية (إسناد مفقود أو تصنيف غير محدد). */
@@ -172,9 +176,15 @@ function resolveCourierCommission(
 }
 
 function collectedOf(o: OrderFinanceInput, outcome: OutcomeKind): number {
-  if (outcome === 'FULL') return o.collectedAmount ?? o.codAmount;
+  // FULL بمبلغ مفقود: يُحتسب صفرا (لا يُعَدّ مال لم يُحصَّل) — والمراجعة تُفرض أدناه.
+  // لا استبدال صامت بـCOD إطلاقا (قاعدة معتمدة OQ2: محافظ، بانتظار التأكيد).
+  if (outcome === 'FULL') return o.collectedAmount ?? 0;
   if (outcome === 'DELIVERED_UNSPECIFIED') return o.collectedAmount ?? 0;
-  // SHIPPING_ONLY / PARTIAL / EXCHANGE / CR: المحصل الفعلي فقط (قد يكون صفرا)
+  // EXCHANGE: المبلغ البديل الصريح أولا (قد يكون صفرا أو سالبا)؛ عند غيابه
+  // يُستخدم سعر الأوردر الأصلي (COD) — قاعدة معتمدة: الاستبدال بلا سعر بديل
+  // يعني مبادلة بنفس القيمة فلا يُصفَّر التحصيل ولا يُحتسب مرتين.
+  if (outcome === 'EXCHANGE') return o.collectedAmount ?? o.codAmount;
+  // SHIPPING_ONLY / PARTIAL / CR: المحصل الفعلي فقط (قد يكون صفرا أو سالبا)
   return o.collectedAmount ?? 0;
 }
 
@@ -189,6 +199,7 @@ export function computeOrderFinance(
 ): OrderFinance {
   const outcome = classifyOutcome(o);
   const isSettled = !!o.settlementId;
+  const isSupplied = !!o.supplyId;
   const isReturned = o.status === 'RETURNED_TO_SENDER';
   const commissionable =
     outcome === 'FULL' ||
@@ -218,8 +229,11 @@ export function computeOrderFinance(
     }
   }
 
+  const fullMissingCollection =
+    outcome === 'FULL' && (o.collectedAmount === null || o.collectedAmount === undefined);
   const needsReview =
     outcome === 'DELIVERED_UNSPECIFIED' ||
+    fullMissingCollection ||
     (commissionable && attributionSource === 'none');
 
   let inclusionReason: string;
@@ -234,6 +248,8 @@ export function computeOrderFinance(
     inclusionReason = `مرفوض (CR) — عمولة شركة ${companyCommission} ومندوب ${courierCommission} على محصل ${collected}`;
   } else if (outcome === 'DELIVERED_UNSPECIFIED') {
     inclusionReason = 'مسلم بدون نوع محدد (بيانات قديمة) — محسوب استمراريةً وبحاجة مراجعة';
+  } else if (fullMissingCollection) {
+    inclusionReason = `FULL بمبلغ تحصيل مفقود — يُحتسب صفرا مؤقتا ويتطلب تصحيحا (COD المرجعي ${o.codAmount})`;
   } else {
     inclusionReason = `${outcome} — عمولة شركة ${companyCommission} ومندوب ${courierCommission} على محصل ${collected}`;
   }
@@ -249,6 +265,7 @@ export function computeOrderFinance(
     attributionSource,
     companyDue: round2(collected - companyCommission),
     isSettled,
+    isSupplied,
     isReturned,
     needsReview,
     inclusionReason,

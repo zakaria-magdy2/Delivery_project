@@ -17,8 +17,12 @@ import { egyptRange, assertValidRange } from './egyptTime';
  * كل الأرقام مشتقة من الخدمة المالية المركزية (finance.ts) لكل أوردر على حدة،
  * ثم تُجمع — فالمجاميع تطابق مجموع صفوف التفاصيل بالضبط.
  *
- * قاعدة تاريخ التقرير (موثقة): يومية الأوردر = shippingDate بتوقيت القاهرة.
- * shippingDate حقل إجباري موجود دائما، ويمثل "يوم الشغل" في مكتب الشحن.
+ * قاعدة تاريخ التقرير (موثقة، معتمدة من المالك):
+ * يومية الأوردر = تاريخ التسليم الفعلي deliveredAt بتوقيت القاهرة — لا shippingDate.
+ * deliveredAt يُسجل خادميا عند كل تحول OK/CR، ويُعبَّأ للقديم من أحداث التحول
+ * الصريحة فقط (بلا اختراع). الأوردرات المؤهلة ماليا بلا تاريخ تسليم لا تُدرج
+ * في يوم — تظهر في سلة مراجعة صريحة (missingDeliveryDate). الملغي وما قبل
+ * التسليم بلا تاريخ تسليم بطبيعتها فخارج محاسبة التسليم (تُرى في شاشات الشحن).
  *
  * تعريفات النسب (موثقة وثابتة في كل مكان):
  * - eligibleOutcomes = FULL + SHIPPING_ONLY + PARTIAL + EXCHANGE + CR
@@ -54,8 +58,22 @@ export interface OrderReportRow {
   inclusionReason: string;
   settlementId: string | null;
   settlementStatus: 'settled' | 'open';
+  // توريد الشركة الجديد — حقول إضافية، القديمة كما هي بالضبط
+  supplyId: string | null;
+  supplyStatus: 'supplied' | 'open';
   isReturned: boolean;
   needsReview: boolean;
+  /** true عندما تكون القيم من لقطة التسوية المغلقة لا من الحساب الحي */
+  snapshotUsed: boolean;
+  /** true عندما تكون القيم من لقطة توريد الشركة لا من الحساب الحي */
+  supplySnapshotUsed: boolean;
+}
+
+export interface MissingDeliveryDate {
+  count: number;
+  truncated: boolean;
+  orderIds: string[];
+  orders: OrderReportRow[];
 }
 
 export interface CompanyReport extends AggregatedCompanyFinance {
@@ -65,8 +83,9 @@ export interface CompanyReport extends AggregatedCompanyFinance {
 export interface AccountingSummary {
   kind: 'report';
   finalized: false;
-  range: { from: string; to: string; timezone: string };
+  range: { from: string; to: string; timezone: string; dateBasis: 'deliveredAt' };
   companies: CompanyReport[];
+  missingDeliveryDate: MissingDeliveryDate;
   totals: {
     ordersCount: number;
     commissionableCount: number;
@@ -95,6 +114,7 @@ export interface CourierPerformance {
   owedTotal: number;
   sheetNumbers: string[];
   settlementIds: string[];
+  supplyIds: string[];
 }
 
 export interface CompanyPerformance {
@@ -122,7 +142,7 @@ export interface CompanyPerformance {
 export interface PerformanceSummary {
   kind: 'report';
   finalized: false;
-  range: { from: string; to: string; timezone: string };
+  range: { from: string; to: string; timezone: string; dateBasis: 'deliveredAt' };
   companies: CompanyPerformance[];
   rankings: Record<string, Array<{ companyId: string | null; companyName: string; value: number; rank: number }>>;
 }
@@ -145,20 +165,95 @@ interface LoadedOrder {
   deliveredByCourierId: string | null;
   deliveredByCourierName: string | null;
   settlementId: string | null;
+  supplyId: string | null;
   shippingDate: Date;
+}
+
+interface SettlementSnapshotEntry {
+  id: string;
+  waybill?: string;
+  outcome?: string;
+  collected?: number;
+  companyCommission?: number;
+  courierCommission?: number;
+  attributedCourierId?: string | null;
+  attributedCourierName?: string;
+  status?: string;
+  subStatus?: string | null;
+}
+
+function parseSnapshotOrders(raw: unknown): Map<string, SettlementSnapshotEntry> {
+  const map = new Map<string, SettlementSnapshotEntry>();
+  try {
+    const text = typeof raw === 'string' ? raw : '';
+    if (!text) return map;
+    const parsed: unknown = JSON.parse(text);
+    if (!Array.isArray(parsed)) return map;
+    for (const e of parsed) {
+      if (e && typeof e === 'object' && typeof (e as { id?: unknown }).id === 'string') {
+        map.set((e as { id: string }).id, e as SettlementSnapshotEntry);
+      }
+    }
+    } catch {
+    // لقطة تالفة → تجاهلها والرجوع للحساب الحي (لا كسر للتقرير)
+  }
+  return map;
+}
+
+/**
+ * تطبيع لقطة توريد الشركة إلى شكل مدخل اللقطة الموحد:
+ * proceeds → collected، commissionEntitlement → companyCommission،
+ * courierPayable → courierCommission. الباقي كما هو.
+ */
+function parseSupplySnapshotOrders(raw: unknown): Map<string, SettlementSnapshotEntry> {
+  const map = new Map<string, SettlementSnapshotEntry>();
+  try {
+    const text = typeof raw === 'string' ? raw : '';
+    if (!text) return map;
+    const parsed: unknown = JSON.parse(text);
+    if (!Array.isArray(parsed)) return map;
+    for (const e of parsed) {
+      if (e && typeof e === 'object' && typeof (e as { id?: unknown }).id === 'string') {
+        const r = e as Record<string, unknown>;
+        map.set(r.id as string, {
+          id: r.id as string,
+          waybill: typeof r.waybill === 'string' ? r.waybill : undefined,
+          outcome: typeof r.outcome === 'string' ? r.outcome : undefined,
+          collected: typeof r.proceeds === 'number' ? r.proceeds : undefined,
+          companyCommission: typeof r.commissionEntitlement === 'number' ? r.commissionEntitlement : undefined,
+          courierCommission: typeof r.courierPayable === 'number' ? r.courierPayable : undefined,
+          attributedCourierId:
+            typeof r.attributedCourierId === 'string' || r.attributedCourierId === null
+              ? (r.attributedCourierId as string | null)
+              : undefined,
+          attributedCourierName:
+            typeof r.attributedCourierName === 'string' ? r.attributedCourierName : undefined,
+          status: typeof r.status === 'string' ? r.status : undefined,
+          subStatus:
+            typeof r.subStatus === 'string' || r.subStatus === null
+              ? (r.subStatus as string | null)
+              : undefined,
+        });
+      }
+    }
+  } catch {
+    // لقطة تالفة → تجاهلها والرجوع للحساب الحي (لا كسر للتقرير)
+  }
+  return map;
 }
 
 async function loadOrdersInRange(filter: ReportFilter) {
   assertValidRange(filter.from, filter.to);
   const { start, end } = egyptRange(filter.from, filter.to);
+  // أساس التاريخ = التسليم الفعلي (deliveredAt) — قاعدة معتمدة، لا shippingDate.
   const where: Prisma.OrderWhereInput = {
-    shippingDate: { gte: start, lt: end },
+    deliveredAt: { gte: start, lt: end },
   };
   if (filter.companyId) where.companyId = filter.companyId;
   else if (filter.companyName) where.companyName = filter.companyName;
   if (filter.sheetNumber) where.sheetNumber = filter.sheetNumber;
   const [orders, companies, couriers] = await Promise.all([
-    prisma.order.findMany({ where, orderBy: { shippingDate: 'asc' } }),
+    prisma.order.findMany({ where, orderBy: { deliveredAt: 'asc' } }),
     prisma.company.findMany(),
     prisma.courier.findMany(),
   ]);
@@ -167,6 +262,24 @@ async function loadOrdersInRange(filter: ReportFilter) {
     companyById: new Map(companies.map(c => [c.id, c])),
     courierById: new Map(couriers.map(c => [c.id, c])),
   };
+}
+
+/** سلة المراجعة: نتائج مؤهلة ماليا بلا تاريخ تسليم — تُعرض ولا تُدرج في يوم. */
+async function loadMissingDeliveryDate(filter: ReportFilter) {
+  const where: Prisma.OrderWhereInput = {
+    status: { in: ['OK', 'CR', 'COLLECTED'] },
+    deliveredAt: null,
+  };
+  if (filter.companyId) where.companyId = filter.companyId;
+  else if (filter.companyName) where.companyName = filter.companyName;
+  if (filter.sheetNumber) where.sheetNumber = filter.sheetNumber;
+  const LIMIT = 500;
+  const rows = await prisma.order.findMany({
+    where,
+    orderBy: { shippingDate: 'asc' },
+    take: LIMIT + 1,
+  });
+  return { rows: rows.slice(0, LIMIT), truncated: rows.length > LIMIT };
 }
 
 function financeOfOrder(
@@ -202,6 +315,81 @@ export class ReportingService {
   async accountingSummary(filter: ReportFilter): Promise<AccountingSummary> {
     const { orders, companyById, courierById } = await loadOrdersInRange(filter);
 
+    // لقطات التسويات المغلقة للأوردرات المتقفلة — قيمها مقدمة على الحساب الحي
+    // حتى لا تنحرف التقارير عن اللقطات بعد تغير الأسعار. الغائب/التالف → حي.
+    // لقطة توريد الشركة (supplyId) أولا عند وجودها، ثم لقطة التسوية القديمة —
+    // الحقول القديمة وسلوكها محفوظان تماما، والفرع الجديد إضافي فقط.
+    const settledIds = [...new Set(orders.map(o => o.settlementId).filter(Boolean))] as string[];
+    const suppliedIds = [...new Set(orders.map(o => o.supplyId).filter(Boolean))] as string[];
+    const snapshotByOrder = new Map<string, SettlementSnapshotEntry>();
+    if (suppliedIds.length > 0) {
+      const supplies = await prisma.companySupply.findMany({
+        where: { id: { in: suppliedIds } },
+        select: { id: true, ordersJson: true },
+      });
+      for (const rec of supplies) {
+        const entries = parseSupplySnapshotOrders(rec.ordersJson);
+        for (const [orderId, entry] of entries) {
+          if (!snapshotByOrder.has(orderId)) snapshotByOrder.set(orderId, entry);
+        }
+      }
+    }
+    const supplySnapshotOrderIds = new Set(snapshotByOrder.keys());
+    if (settledIds.length > 0) {
+      const records = await prisma.settlement.findMany({
+        where: { id: { in: settledIds } },
+        select: { id: true, ordersJson: true },
+      });
+      for (const rec of records) {
+        const entries = parseSnapshotOrders(rec.ordersJson);
+        for (const [orderId, entry] of entries) {
+          if (!snapshotByOrder.has(orderId)) snapshotByOrder.set(orderId, entry);
+        }
+      }
+    }
+    const KNOWN_OUTCOMES = [
+      'FULL',
+      'SHIPPING_ONLY',
+      'PARTIAL',
+      'EXCHANGE',
+      'CR',
+      'CANCELLED',
+      'DELIVERED_UNSPECIFIED',
+      'NON_FINANCIAL',
+    ];
+    const applySnapshot = (orderId: string, f: OrderFinance): { finance: OrderFinance; used: boolean; supplyUsed: boolean } => {
+      const snap = snapshotByOrder.get(orderId);
+      if (!snap) return { finance: f, used: false, supplyUsed: false };
+      const supplyUsed = supplySnapshotOrderIds.has(orderId);
+      const outcome =
+        typeof snap.outcome === 'string' && KNOWN_OUTCOMES.includes(snap.outcome)
+          ? (snap.outcome as OrderFinance['outcome'])
+          : f.outcome;
+      return {
+        finance: {
+          ...f,
+          outcome,
+          collected: typeof snap.collected === 'number' ? snap.collected : f.collected,
+          companyCommission:
+            typeof snap.companyCommission === 'number' ? snap.companyCommission : f.companyCommission,
+          courierCommission:
+            typeof snap.courierCommission === 'number' ? snap.courierCommission : f.courierCommission,
+          attributedCourierId:
+            snap.attributedCourierId !== undefined ? snap.attributedCourierId : f.attributedCourierId,
+          attributedCourierName:
+            typeof snap.attributedCourierName === 'string'
+              ? snap.attributedCourierName
+              : f.attributedCourierName,
+          companyDue: round2(
+            (typeof snap.collected === 'number' ? snap.collected : f.collected) -
+              (typeof snap.companyCommission === 'number' ? snap.companyCommission : f.companyCommission)
+          ),
+        },
+        used: true,
+        supplyUsed,
+      };
+    };
+
     const groups = new Map<string, { companyId: string | null; companyName: string; list: LoadedOrder[] }>();
     for (const o of orders) {
       const key = companyKeyOf(o);
@@ -212,13 +400,22 @@ export class ReportingService {
 
     const companies: CompanyReport[] = [];
     for (const g of groups.values()) {
-      const items = g.list.map(o => ({ id: o.id, finance: financeOfOrder(o, companyById, courierById) }));
-      const agg = aggregateCompanyFinance(g.companyId, g.companyName, items);
-      const financeById = new Map(items.map(i => [i.id, i.finance]));
+      const items = g.list.map(o => {
+        const live = financeOfOrder(o, companyById, courierById);
+        const { finance, used, supplyUsed } = applySnapshot(o.id, live);
+        return { id: o.id, finance, snapshotUsed: used, supplySnapshotUsed: supplyUsed };
+      });
+      const agg = aggregateCompanyFinance(
+        g.companyId,
+        g.companyName,
+        items.map(i => ({ id: i.id, finance: i.finance }))
+      );
+      const byId = new Map(items.map(i => [i.id, i]));
       companies.push({
         ...agg,
         orders: g.list.map(o => {
-          const f = financeById.get(o.id)!;
+          const entry = byId.get(o.id)!;
+          const f = entry.finance;
           return {
             id: o.id,
             waybill: o.waybill,
@@ -237,21 +434,63 @@ export class ReportingService {
             inclusionReason: f.inclusionReason,
             settlementId: o.settlementId,
             settlementStatus: o.settlementId ? ('settled' as const) : ('open' as const),
+            supplyId: o.supplyId ?? null,
+            supplyStatus: o.supplyId ? ('supplied' as const) : ('open' as const),
             isReturned: f.isReturned,
             needsReview: f.needsReview,
+            snapshotUsed: entry.snapshotUsed,
+            supplySnapshotUsed: entry.supplySnapshotUsed,
           };
         }),
       });
     }
     companies.sort((a, b) => b.companyCommissionTotal - a.companyCommissionTotal);
 
+    // سلة المراجعة: نتائج مؤهلة بلا تاريخ تسليم — تُعرض ولا تُدرج في أي يوم.
+    const { rows: undatedRows, truncated } = await loadMissingDeliveryDate(filter);
+    const missingOrders: OrderReportRow[] = undatedRows.map(o => {
+      const f = financeOfOrder(o as unknown as LoadedOrder, companyById, courierById);
+      const oo = o as unknown as LoadedOrder;
+      return {
+        id: oo.id,
+        waybill: oo.waybill,
+        sheetNumber: oo.sheetNumber,
+        companyId: oo.companyId,
+        companyName: oo.companyName,
+        status: oo.status,
+        subStatus: oo.subStatus,
+        outcome: f.outcome,
+        collected: f.collected,
+        companyCommission: f.companyCommission,
+        courierCommission: f.courierCommission,
+        attributedCourierId: f.attributedCourierId,
+        attributedCourierName: f.attributedCourierName,
+        attributionSource: f.attributionSource,
+        inclusionReason: f.inclusionReason,
+        settlementId: oo.settlementId,
+        settlementStatus: oo.settlementId ? ('settled' as const) : ('open' as const),
+        supplyId: oo.supplyId ?? null,
+        supplyStatus: oo.supplyId ? ('supplied' as const) : ('open' as const),
+        isReturned: f.isReturned,
+        needsReview: true,
+        snapshotUsed: false,
+        supplySnapshotUsed: false,
+      };
+    });
+
     const sum = (f: (c: CompanyReport) => number): number =>
       round2(companies.reduce((s, c) => s + f(c), 0));
     return {
       kind: 'report',
       finalized: false,
-      range: { from: filter.from, to: filter.to, timezone: 'Africa/Cairo' },
+      range: { from: filter.from, to: filter.to, timezone: 'Africa/Cairo', dateBasis: 'deliveredAt' },
       companies,
+      missingDeliveryDate: {
+        count: missingOrders.length,
+        truncated,
+        orderIds: missingOrders.map(o => o.id),
+        orders: missingOrders,
+      },
       totals: {
         ordersCount: orders.length,
         commissionableCount: companies.reduce((s, c) => s + c.commissionableCount, 0),
@@ -295,6 +534,9 @@ export class ReportingService {
           sheetNumbers: [...new Set(ordersOfCourier.map(oo => oo.sheetNumber).filter(Boolean))] as string[],
           settlementIds: [
             ...new Set(ordersOfCourier.map(oo => oo.settlementId).filter(Boolean)),
+          ] as string[],
+          supplyIds: [
+            ...new Set(ordersOfCourier.map(oo => oo.supplyId).filter(Boolean)),
           ] as string[],
         });
       }

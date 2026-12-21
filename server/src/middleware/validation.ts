@@ -38,18 +38,19 @@ export const schemas = {
   // المصدر الوحيد للقيمة الافتراضية هو Prisma schema (@default) — لا تكرار للقيم هنا
   companyCreate: z.object({
     name: z.string().min(2).max(100),
-    code: z.string().max(20).optional(),
-    phone: z.string().max(20).optional(),
-    commission: z.number().nonnegative().optional(),
-    notes: z.string().optional(),
+    code: z.string().max(20).nullish(),
+    phone: z.string().max(20).nullish(),
+    commission: z.number().finite().nonnegative().optional(),
+    notes: z.string().nullish(),
   }),
   
   companyUpdate: z.object({
     name: z.string().min(2).max(100).optional(),
-    code: z.string().max(20).optional(),
-    phone: z.string().max(20).optional(),
-    commission: z.number().nonnegative().optional(),
-    notes: z.string().optional(),
+    code: z.string().max(20).nullish(),
+    phone: z.string().max(20).nullish(),
+    commission: z.number().finite().nonnegative().optional(),
+    commissionReason: z.string().max(500).optional(),
+    notes: z.string().nullish(),
   }),
   
   // Courier
@@ -58,14 +59,14 @@ export const schemas = {
     name: z.string().min(2).max(100),
     phone: z.string().min(10).max(20),
     zone: z.string().min(1).max(50),
-    commission: z.number().nonnegative().optional(),
+    commission: z.number().finite().nonnegative().optional(),
   }),
   
   courierUpdate: z.object({
     name: z.string().min(2).max(100).optional(),
     phone: z.string().min(10).max(20).optional(),
     zone: z.string().min(1).max(50).optional(),
-    commission: z.number().nonnegative().optional(),
+    commission: z.number().finite().nonnegative().optional(),
     isActive: z.boolean().optional(),
   }),
   
@@ -85,16 +86,17 @@ export const schemas = {
     senderName: z.string().min(1).max(100),
     packageType: z.string().min(1).max(100),
     allowOpen: z.boolean().default(true),
-    codAmount: z.number().nonnegative(),
+    codAmount: z.number().finite().nonnegative(),
     shippingDate: flexibleDate,
-    companyCommission: z.number().nonnegative().optional(),
+    companyCommission: z.number().finite().nonnegative().optional(),
   }),
   
   orderUpdate: z.object({
     // COLLECTED لا تُمنح يدويا إطلاقا — تنتج فقط من تقفيل حساب الشركة
     status: z.enum(['BL', 'OD', 'OK', 'CANCELLED', 'CR', 'RETURNED_TO_SENDER', 'POSTPONED', 'FOLLOW']).optional(),
-    subStatus: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
-    collectedAmount: z.number().nonnegative().optional(),
+    subStatus: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).nullable().optional(),
+    // المحصل يقبل السالب (استبدال يدفع فيه المندوب للعميل) — يجب أن يكون محدودا فقط
+    collectedAmount: z.number().finite().optional(),
     holdReason: z.string().optional(),
     postponedUntil: flexibleDate.optional(),
     courierId: z.string().optional(),
@@ -105,15 +107,24 @@ export const schemas = {
     pieceCount: z.number().int().nonnegative().optional(),
     description: z.string().max(1000).optional(),
     notes: z.string().max(1000).optional(),
+    timelineNotes: z.string().max(1000).optional(),
   }),
   
+  // Reactivate a CR/CANCELLED order back toward delivery (deliberate operation only)
+  reactivateOrder: z.object({
+    to: z.enum(['OD', 'BL']),
+    courierId: z.string().optional(),
+    note: z.string().max(500).optional(),
+  }),
+
   // Bulk order update
   bulkOrderUpdate: z.object({
     orderIds: z.array(z.string()).min(1),
     // COLLECTED لا تُمنح يدويا إطلاقا — تنتج فقط من تقفيل حساب الشركة
     mainAction: z.enum(['OK', 'OD', 'CR', 'CANCELLED', 'POSTPONED', 'FOLLOW', 'RETURNED_TO_SENDER', 'BL']),
     subAction: z.enum(['FULL', 'PARTIAL', 'SHIPPING_ONLY', 'EXCHANGE']).optional(),
-    amount: z.number().nonnegative().optional(),
+    // المبلغ يقبل السالب (استبدال) — يجب أن يكون محدودا فقط
+    amount: z.number().finite().optional(),
     cancelReason: z.string().optional(),
     postponeDate: flexibleDate.optional(),
     selectedCourierId: z.string().optional(),
@@ -183,6 +194,98 @@ export const schemas = {
     sheetNumbers: z.array(z.string().min(1)).max(50).optional(),
     companyId: z.string().optional(),
     companyName: z.string().max(100).optional(),
+  }),
+
+  // Company supply (selected orders, possibly across sheets)
+  supplyEligible: z.object({
+    companyId: z.string().optional(),
+    companyName: z.string().max(100).optional(),
+  }),
+
+  supplyPreview: z.object({
+    orderIds: z.array(z.string().min(1)).min(1).max(200),
+  }),
+
+  supplyCreate: z.object({
+    orderIds: z.array(z.string().min(1)).min(1).max(200),
+    // المبلغ المستلم يدوي — لا يساوي بالضرورة مجموع المتحصلات؛ الفرق يتطلب سببا
+    amountReceived: z.number().finite().nonnegative().optional(),
+    discrepancyReason: z.string().max(500).optional(),
+    supplyDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    notes: z.string().max(1000).optional(),
+    // ربط اختياري صريح بإقفال (يُتحقق أن كل الأوردرات أعضاء فيه)
+    closureId: z.string().min(1).max(100).optional(),
+  }),
+
+  supplyVoid: z.object({
+    reason: z.string().min(2).max(500),
+  }),
+
+  // Financial ledger read filters (period activity vs current balance are separate fields)
+  ledgerQuery: z.object({
+    companyId: z.string().optional(),
+    companyName: z.string().max(100).optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }),
+
+  // Company closure (period financial snapshot — immutable once written)
+  closureEligible: z.object({
+    companyId: z.string().optional(),
+    companyName: z.string().max(100).optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }),
+
+  closurePreview: z.object({
+    orderIds: z.array(z.string().min(1)).min(1).max(500),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }),
+
+  closureCreate: z.object({
+    orderIds: z.array(z.string().min(1)).min(1).max(500),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    notes: z.string().max(1000).optional(),
+  }),
+
+  closureVoid: z.object({
+    reason: z.string().min(2).max(500),
+  }),
+
+  // Supply payment (free cash movement against a closure, explicit direction)
+  paymentCreate: z.object({
+    closureId: z.string().min(1),
+    direction: z.enum(['TO_COMPANY', 'FROM_COMPANY']),
+    amount: z.number().finite().positive(),
+    paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    reference: z.string().max(200).optional(),
+    idempotencyKey: z.string().max(200).optional(),
+    notes: z.string().max(1000).optional(),
+  }),
+
+  paymentVoid: z.object({
+    reason: z.string().min(2).max(500),
+  }),
+
+  // Exchange return item (r) — goods returning to the company, never cash/commission.
+  // kind separates the two meanings explicitly (no single amount for both).
+  exchangeCreate: z.object({
+    originalOrderId: z.string().min(1).max(100).optional(),
+    waybill: z.string().min(1).max(100).optional(),
+    kind: z.enum(['PARTIAL_REMAINDER', 'EXCHANGE_ITEM']),
+    cashCollected: z.number().finite().nonnegative().optional(),
+    returnAmount: z.number().finite().positive(),
+    replacementPrice: z.number().finite().positive().optional(),
+    notes: z.string().max(1000).optional(),
+  }).refine(d => d.originalOrderId || d.waybill, {
+    message: 'حدد الأوردر الأصلي (originalOrderId أو البوليصة)',
+  }),
+
+  exchangeResolve: z.object({
+    to: z.enum(['Returned', 'Cancelled']),
+    note: z.string().max(500).optional(),
   }),
   
   // Search filters

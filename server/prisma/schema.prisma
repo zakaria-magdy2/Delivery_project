@@ -173,8 +173,18 @@ model Order {
   user                User?        @relation("OrderUser", fields: [userId], references: [id])
   userId              String?
   settlementId        String?
+  // مرجع توريد الشركة الجديد (CompanySupply) — منفصل تماما عن settlementId التاريخي
+  // (سجل Settlement القديم). بلا علاقة FK عمدا — نفس اتفاق settlementId: السجلات
+  // المالية ثابتة وتحمل أسماءها في لقطاتها، وتُحمى من cascade. يُملأ فقط عبر
+  // مسار توريد الشركة الرسمي مع COLLECTED وpreviousStatus. لا يُكتب يدويا إطلاقا.
+  supplyId            String?
+  // مرجع إقفال الشركة (CompanyClosure) — علامة عضوية الإقفال المفتوح فقط.
+  // لا يغيّر حالة الأوردر ولا يورّده؛ يُملأ عند الإقفال ويُصفَّر عند الإبطال.
+  // يمنع دخول نفس الأوردر في إقفالين مفتوحين (compare-and-swap داخل معاملة).
+  closureId           String?
   timeline            TimelineEvent[]
   returns             ReturnTransaction[]
+  exchangeReturns     ExchangeReturn[]
 
   @@index([status])
   @@index([companyId])
@@ -192,6 +202,8 @@ model Order {
   @@index([status, addedAt])
   @@index([companyId, status])
   @@index([settlementId])
+  @@index([supplyId])
+  @@index([closureId])
   @@map("orders")
 }
 
@@ -208,6 +220,9 @@ model Settlement {
   companyDue              Float    @default(0)
   officeNet               Float    @default(0)
   couriersJson            String   @default("[]")
+  // لقطة مالية لكل أوردر داخل السجل (JSON): القيم النهائية وقت التقفيل.
+  // تُكتب للسجلات الجديدة فقط — القديمة NULL وتُحفظ كما هي بلا backfill.
+  ordersJson              String?
   status                  String   @default("Closed")
   closedBy                String?
   closedAt                DateTime @default(now())
@@ -222,6 +237,129 @@ model Settlement {
   @@index([sheetNumber])
   @@index([closedAt])
   @@map("settlements")
+}
+
+// توريد الشركة — عملية مالية منفصلة قد تشمل أوردرات مختارة من شيتات متعددة.
+// proceedsTotal = مجموع المحصل الفعلي للمختارة (يُعاد حسابه خادميا دائما).
+// العمولات (commissionAccruedTotal / courierPayableTotal) مرجعية فقط —
+// الاستحقاق يُسجَّل ولا يُصفَّر ولا يُقاصّ تلقائيا.
+// paymentState: FULL (مستلم = متحصلات) | SHORT (عجز + سبب إجباري) | OVER (زيادة + سبب).
+// العجز/الزيادة لا يُخفيان: difference مسجلة، والرصيد المعلق يُشتق منهما ولا يُصفَّر تلقائيا.
+// الإلغاء (Void) صريح مدقق بسبب — السجل واللقطة يبقيان كدليل.
+model CompanySupply {
+  id                       String    @id @default(cuid())
+  companyId                String?
+  companyName              String
+  supplyDate               DateTime
+  sheetNumbersJson         String    @default("[]")
+  orderIdsJson             String    @default("[]")
+  ordersCount              Int       @default(0)
+  proceedsTotal            Float     @default(0)
+  commissionAccruedTotal   Float     @default(0)
+  courierPayableTotal      Float     @default(0)
+  amountReceived           Float     @default(0)
+  difference               Float     @default(0)
+  paymentState             String    @default("FULL")
+  discrepancyReason        String?
+  // ربط اختياري صريح بإقفال شركة (يُتحقق أن كل الأوردرات المختارة أعضاء فيه) —
+  // لا يُستنتج أبدا. يُستخدم لاشتقاق المدفوع عبر التوريدات دون دمج صامت.
+  closureId                String?
+  // لقطة مالية لكل أوردر مورَّد وقت التوريد (JSON) — لا تُعاد حسابها أبدا.
+  ordersJson               String?
+  status                   String    @default("Completed")
+  createdBy                String?
+  createdAt                DateTime  @default(now())
+  voidedBy                 String?
+  voidedAt                 DateTime?
+  voidReason               String?
+  notes                    String?
+
+  @@index([companyId])
+  @@index([supplyDate])
+  @@index([status])
+  @@index([createdAt])
+  @@index([closureId])
+  @@map("company_supplies")
+}
+
+// سجل تغييرات عمولة الشركة الرئيسية — تدقيق فقط، لا يعيد حساب أي تاريخ.
+// كل تغيير يسجل: السابق، الجديد، تاريخ السريان (يوم القاهرة)، الكاتب، ولحظة الإنشاء.
+model CompanyCommissionHistory {
+  id                  String   @id @default(cuid())
+  companyId           String?
+  companyName         String
+  previousCommission  Float    @default(0)
+  newCommission       Float    @default(0)
+  effectiveDate       DateTime
+  reason              String?
+  changedBy           String?
+  createdAt           DateTime @default(now())
+
+  @@index([companyId])
+  @@index([effectiveDate])
+  @@index([createdAt])
+  @@map("company_commission_history")
+}
+
+// إقفال الشركة — لقطة مالية ثابتة لشركة وفترة وأوردراتها المؤهلة.
+// companyNet موجب = المكتب مدين للشركة (مستحق لها)؛ سالب = الشركة مدينة للمكتب.
+// اللقطة ثابتة: تغيّر أسعار العمولات لاحقا لا يمسها. الإبطال صريح بسبب ولا
+// يسمح بوجود مدفوعات سارية (تُبطل أولا).
+model CompanyClosure {
+  id               String   @id @default(cuid())
+  companyId        String?
+  companyName      String
+  periodFrom       DateTime
+  periodTo         DateTime
+  orderIdsJson     String   @default("[]")
+  ordersCount      Int      @default(0)
+  proceedsTotal    Float    @default(0)
+  commissionTotal  Float    @default(0)
+  courierTotal     Float    @default(0)
+  officeNet        Float    @default(0)
+  companyNet       Float    @default(0)
+  couriersJson     String   @default("[]")
+  ordersJson       String?
+  status           String   @default("Open")
+  createdBy        String?
+  createdAt        DateTime @default(now())
+  voidedBy         String?
+  voidedAt         DateTime?
+  voidReason       String?
+  notes            String?
+
+  @@index([companyId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("company_closures")
+}
+
+// دفعة توريد نقدية حرة مقابل إقفال — ثابتة، وتبطل بسبب صريح.
+// direction: TO_COMPANY (المكتب يدفع للشركة) | FROM_COMPANY (الشركة تدفع للمكتب).
+// idempotencyKey الفريد لكل إقفال يمنع التكرار على مستوى القاعدة.
+model SupplyPayment {
+  id             String   @id @default(cuid())
+  closureId      String
+  companyId      String?
+  companyName    String
+  direction      String
+  amount         Float    @default(0)
+  paidAt         DateTime
+  reference      String?
+  idempotencyKey String?
+  status         String   @default("Completed")
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  voidedBy       String?
+  voidedAt       DateTime?
+  voidReason     String?
+  notes          String?
+
+  @@unique([closureId, idempotencyKey])
+  @@index([closureId])
+  @@index([companyId])
+  @@index([status])
+  @@map("supply_payments")
 }
 
 model TimelineEvent {
@@ -362,4 +500,56 @@ model ReturnTransaction {
   @@index([companyId])
   @@index([createdAt])
   @@map("return_transactions")
+}
+
+// بند إرجاع الاستبدال (r): تتبع بضاعة تعود للشركة بعد تسليم الاستبدال.
+// - الأوردر الأصلي المسلَّم (OK) هو وحده موضوع التوصيل والعمولة
+//   والإقفال؛ بند r ليس تحصيلا ثانيا ولا عمولة ثانية ولا يدخل أي إقفال
+//   أو توريد (ليس أوردرا أصلا — جدول مستقل).
+// - rBillNumber يُشتق خادميا دائما: رقم الأصلي + حرف r صغير (مثال 1234r).
+// - الربط عبر originalOrderId (مفتاح خارجي صريح) لا بمطابقة النصوص.
+// - سجل واحد فقط لكل أوردر أصلي @@unique([originalOrderId]) لمنع التكرار.
+// - kind يفصل الدلالتين صراحة (لا حقل مبلغ واحد لمعنيين):
+//   - PARTIAL_REMAINDER: باقي جزء غير مسلَّم من الأصلي — التسوية
+//     returnAmount + cashCollected = originalAmount (مثال 700 + 300r = 1000).
+//   - EXCHANGE_ITEM: قيمة بضاعة أصلية تعود بعد استبدال كامل — مبلغ مستقل
+//     عن النقد (مثال: محصل 1000 + بند 1000r)، ولا تُطبَّق عليه معادلة التقسيم.
+enum ExchangeReturnStatus {
+  Pending
+  Returned
+  Cancelled
+}
+
+enum ExchangeReturnKind {
+  PARTIAL_REMAINDER
+  EXCHANGE_ITEM
+}
+
+model ExchangeReturn {
+  id               String               @id @default(cuid())
+  originalOrderId  String               @unique
+  rBillNumber      String               @unique
+  kind             ExchangeReturnKind
+  originalAmount   Float
+  cashCollected    Float                @default(0)
+  returnAmount     Float
+  replacementPrice Float?
+  status           ExchangeReturnStatus @default(Pending)
+  createdAt        DateTime             @default(now())
+  returnedAt       DateTime?
+  cancelledAt      DateTime?
+  createdBy        String?
+  returnedBy       String?
+  cancelledBy      String?
+  notes            String?
+
+  // سياسة الحذف: RESTRICT — الأوردر الأصلي محمي ما دام بند الإرجاع قائما
+  // (يُمنع حذف الأوردر أيضا في طبقة الخدمة برسالة أوضح).
+  originalOrder    Order                @relation(fields: [originalOrderId], references: [id], onDelete: Restrict)
+
+  @@index([originalOrderId])
+  @@index([rBillNumber])
+  @@index([status])
+  @@index([createdAt])
+  @@map("exchange_returns")
 }

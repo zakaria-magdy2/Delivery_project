@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { CourierItem } from '../../types';
 import { sanitizeInput, sanitizePhone, sanitizeNumber } from '../../security/sanitizer';
 import { playBeep } from '../../services/soundService';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 
 interface CouriersPageProps {
   couriers: CourierItem[];
@@ -22,21 +23,36 @@ export const CouriersPage: React.FC<CouriersPageProps> = ({
   const [phone, setPhone] = useState<string>('');
   const [zone, setZone] = useState<string>(zones[0] || 'الإسماعيلية');
   const [commission, setCommission] = useState<number>(20);
-  const [feedback, setFeedback] = useState<string>('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = sanitizeInput(name);
     if (!cleanName) {
-      setFeedback('برجاء كتابة اسم المندوب');
+      setFeedback({ type: 'error', text: 'برجاء كتابة اسم المندوب' });
+      playBeep('error');
+      return;
+    }
+    if (cleanName.length < 2) {
+      setFeedback({ type: 'error', text: 'اسم المندوب يجب أن يكون حرفين على الأقل' });
+      playBeep('error');
+      return;
+    }
+
+    const cleanedPhone = sanitizePhone(phone);
+    if (phone.trim() && (cleanedPhone.length < 10 || cleanedPhone.length > 20)) {
+      setFeedback({ type: 'error', text: 'رقم هاتف المندوب يجب أن يكون بين 10 و 20 رقماً' });
+      playBeep('error');
       return;
     }
 
     const newCourier: CourierItem = {
       id: 'c-' + Date.now(),
       name: cleanName,
-      phone: sanitizePhone(phone) || '01000000000',
-      zone: zone,
+      phone: cleanedPhone || '01000000000',
+      zone: zone || zones[0] || 'الإسماعيلية',
       commission: sanitizeNumber(commission, 20),
     };
 
@@ -45,23 +61,32 @@ export const CouriersPage: React.FC<CouriersPageProps> = ({
       setName('');
       setPhone('');
       setCommission(20);
-      setFeedback(`تم بنجاح إضافة المندوب [${cleanName}] بعمولة ${commission} ج.م لكل شحنة`);
+      setFeedback({ type: 'success', text: `تم بنجاح إضافة المندوب [${cleanName}] بعمولة ${commission} ج.م لكل شحنة` });
       playBeep('success');
     } catch (err) {
-      setFeedback(`فشل إضافة المندوب: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      setFeedback({ type: 'error', text: `فشل إضافة المندوب: ${err instanceof Error ? err.message : 'خطأ غير معروف'}` });
       playBeep('error');
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`هل أنت متأكد من حذف المندوب [${name}]؟`)) return;
+  const handleDelete = (id: string, name: string) => {
+    setPendingDelete({ id, name });
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await onDeleteCourier(id);
-      setFeedback(`تم حذف المندوب [${name}] بنجاح`);
+      await onDeleteCourier(pendingDelete.id);
+      setFeedback({ type: 'success', text: `تم حذف المندوب [${pendingDelete.name}] بنجاح` });
       playBeep('success');
+      setPendingDelete(null);
     } catch (err) {
-      setFeedback(`فشل حذف المندوب: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      setFeedback({ type: 'error', text: `فشل حذف المندوب: ${err instanceof Error ? err.message : 'خطأ غير معروف'}` });
       playBeep('error');
+      setPendingDelete(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -75,8 +100,14 @@ export const CouriersPage: React.FC<CouriersPageProps> = ({
       </div>
 
       {feedback && (
-        <div className="p-4 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold">
-          {feedback}
+        <div
+          className={`p-4 rounded-lg border text-xs font-bold ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+              : 'bg-rose-50 text-rose-900 border-rose-300'
+          }`}
+        >
+          {feedback.text}
         </div>
       )}
 
@@ -204,6 +235,15 @@ export const CouriersPage: React.FC<CouriersPageProps> = ({
           </table>
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        description={pendingDelete ? `مندوب [${pendingDelete.name}] — سيتم حذفه نهائيا إن لم يكن مرتبطا بأوردرات` : undefined}
+        isBusy={isDeleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!isDeleting) setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

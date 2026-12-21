@@ -47,6 +47,12 @@ export interface ReturnEligibleEntry {
   hasActiveReturn: boolean;
 }
 
+// نتيجة التنفيذ الجماعي: نجاح جزئي مسموح — الفاشل يبقى في الانتظار لإعادة المحاولة
+export interface BatchCompleteResult {
+  succeeded: string[];
+  failed: Array<{ id: string; error: string }>;
+}
+
 export const serverFetchReturnEligible = async (filter?: {
   companyId?: string;
   sheetNumber?: string;

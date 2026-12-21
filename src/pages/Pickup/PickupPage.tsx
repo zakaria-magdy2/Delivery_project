@@ -12,12 +12,16 @@ interface PickupPageProps {
   companies: CompanyItem[];
   zones: string[];
   currentUser: string;
-  onImportOrders: (newOrders: OrderItem[], companyName?: string) => Promise<number>;
+  onImportOrders: (
+    newOrders: OrderItem[],
+    companyName?: string
+  ) => Promise<{ added: number; updated: number; skipped: number; errors: string[] }>;
 }
 
 export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, currentUser, onImportOrders }) => {
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>(companies[0]?.id || '');
-  const [defaultZone, setDefaultZone] = useState<string>(zones[0] || 'الإسماعيلية');
+  // بلا منطقة افتراضية صامتة — يجب اختيار منطقة حقيقية صراحة قبل الحفظ
+  const [defaultZone, setDefaultZone] = useState<string>('');
   const [parsedPreview, setParsedPreview] = useState<OrderItem[]>([]);
   const [fileName, setFileName] = useState<string>('');
   const [excelHeaders, setExcelHeaders] = useState<string[]>([]);
@@ -52,7 +56,6 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
           waybill: cleanWaybill,
           companyId: selectedCompanyId,
           companyName: compName,
-          merchantCode: sanitizeInput(get('merchantCode')) || undefined,
           pieceCount: Number(get('pieceCount')) || undefined,
           description: sanitizeInput(get('description')) || undefined,
           notes: sanitizeInput(get('notes')) || undefined,
@@ -61,7 +64,8 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
           customerName: sanitizeInput(get('customerName')) || 'عميل نقدي',
           phone: sanitizeInput(get('phone')) || '01000000000',
           address: sanitizeInput(get('address')) || 'الفرع',
-          zone: sanitizeInput(get('zone')) || defaultZone,
+          // المنطقة من القائمة الافتراضية فقط — لا عمود منطقة في الاستيراد
+          zone: defaultZone,
           senderName: sanitizeInput(get('senderName')) || compName,
           packageType: sanitizeInput(get('packageType')) || 'طرد مغلق',
           allowOpen: true,
@@ -196,13 +200,21 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
 
   const handleConfirmImport = async () => {
     if (parsedPreview.length === 0 || importing) return;
+    if (!defaultZone.trim()) {
+      setFeedback({ type: 'error', text: 'اختر المنطقة صراحة — لا تُستخدم منطقة افتراضية تلقائيا' });
+      playBeep('error');
+      return;
+    }
     setImporting(true);
     const compName = selectedCompany?.name || 'شركة عامة';
     try {
-      const addedCount = await onImportOrders(parsedPreview, compName);
+      const report = await onImportOrders(parsedPreview, compName);
+      const parts = [`استلام ${report.added} شحنة جديدة`];
+      if (report.updated > 0) parts.push(`تحديث ${report.updated} بيانات`);
+      if (report.skipped > 0) parts.push(`تخطي ${report.skipped} مكررة/محمية`);
       setFeedback({
         type: 'success',
-        text: `تم استلام ${addedCount} شحنة تحت حساب [${compName}]${addedCount < parsedPreview.length ? ` (${parsedPreview.length - addedCount} مكررة)` : ''}`,
+        text: `${parts.join(' — ')} تحت حساب [${compName}]${report.errors.length > 0 ? ` — أول ملاحظة: ${report.errors[0]}` : ''}`,
       });
       setParsedPreview([]);
       setRawRows([]);
@@ -259,12 +271,13 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
           </div>
 
           <div>
-            <label className="block text-zinc-700 mb-1">المنطقة الافتراضية:</label>
+            <label className="block font-bold text-zinc-700 mb-1.5">المنطقة (اختيار صريح مطلوب):</label>
             <select
               value={defaultZone}
               onChange={e => setDefaultZone(e.target.value)}
-              className="w-full bg-[#fbfbfa] border border-zinc-300 p-2.5 rounded-md font-bold"
+              className="w-full bg-[#fbfbfa] border border-zinc-300 p-2.5 rounded-md font-bold text-zinc-800"
             >
+              <option value="">-- اختر المنطقة --</option>
               {zones.map(z => (
                 <option key={z} value={z}>
                   {z}
@@ -328,13 +341,12 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
               <table className="w-full text-right">
                 <thead className="bg-[#efefec] text-zinc-700 font-bold sticky top-0">
                   <tr>
-                    <th className="p-2.5">البوليصة</th>
-                    <th className="p-2.5">الشركة الراعية</th>
-                    <th className="p-2.5">العميل</th>
-                    <th className="p-2.5">الهاتف</th>
-                    <th className="p-2.5">العنوان</th>
-                    <th className="p-2.5">المنطقة</th>
-                    <th className="p-2.5 text-center">المبلغ</th>
+                      <th className="p-2.5">البوليصة</th>
+                      <th className="p-2.5">الشركة الراعية</th>
+                      <th className="p-2.5">العميل</th>
+                      <th className="p-2.5">الهاتف</th>
+                      <th className="p-2.5">العنوان</th>
+                      <th className="p-2.5 text-center">المبلغ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-200">
@@ -343,10 +355,9 @@ export const PickupPage: React.FC<PickupPageProps> = ({ companies, zones, curren
                       <td className="p-2.5 font-mono font-semibold text-zinc-800">{o.waybill}</td>
                       <td className="p-2.5 font-bold text-zinc-800">{o.companyName}</td>
                       <td className="p-2.5 font-bold">{o.customerName}</td>
-                      <td className="p-2.5 font-mono">{o.phone}</td>
-                      <td className="p-2.5 text-zinc-600 truncate max-w-xs">{o.address}</td>
-                      <td className="p-2.5">{o.zone}</td>
-                      <td className="p-2.5 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
+                          <td className="p-2.5 font-mono">{o.phone}</td>
+                          <td className="p-2.5 text-zinc-600 truncate max-w-xs">{o.address}</td>
+                          <td className="p-2.5 text-center font-mono font-bold text-zinc-900">{o.codAmount}</td>
                     </tr>
                   ))}
                 </tbody>

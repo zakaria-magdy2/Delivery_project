@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { sanitizeInput } from '../../security/sanitizer';
 import { playBeep } from '../../services/soundService';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 
 interface ZonesPageProps {
   zones: string[];
@@ -17,6 +18,7 @@ export const ZonesPage: React.FC<ZonesPageProps> = ({
 }) => {
   const [name, setName] = useState<string>('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,7 +41,13 @@ export const ZonesPage: React.FC<ZonesPageProps> = ({
   };
 
   const handleDelete = (zone: string) => {
-    if (!confirm(`هل أنت متأكد من حذف خط السير [${zone}]؟`)) return;
+    setPendingDelete(zone);
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    const zone = pendingDelete;
+    setPendingDelete(null);
     try {
       onDeleteZone(zone);
       setFeedback({ type: 'success', text: `تم حذف خط السير [${zone}] بنجاح` });
@@ -139,6 +147,12 @@ export const ZonesPage: React.FC<ZonesPageProps> = ({
           </table>
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        description={pendingDelete ? `خط السير [${pendingDelete}] — سيتم حذفه نهائيا إن لم يكن مستخدما` : undefined}
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 };

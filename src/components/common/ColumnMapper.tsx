@@ -16,14 +16,12 @@ const SYSTEM_FIELDS: { key: keyof ColumnMapping; label: string; required: boolea
   { key: 'customerName', label: 'اسم العميل', required: true },
   { key: 'phone', label: 'الهاتف / الموبايل', required: true },
   { key: 'address', label: 'العنوان', required: true },
-  { key: 'zone', label: 'المنطقة', required: false },
   { key: 'codAmount', label: 'المبلغ (COD)', required: true },
   { key: 'senderName', label: 'المرسل / التاجر', required: false },
   { key: 'packageType', label: 'نوع الشحنة', required: false },
   { key: 'pieceCount', label: 'عدد القطع', required: false },
   { key: 'description', label: 'الوصف', required: false },
   { key: 'notes', label: 'ملاحظات', required: false },
-  { key: 'merchantCode', label: 'كود التاجر', required: false },
 ];
 
 export function autoDetectMapping(headers: string[], sampleRows?: Record<string, unknown>[]): ColumnMapping {
@@ -195,24 +193,6 @@ export function autoDetectMapping(headers: string[], sampleRows?: Record<string,
     ['address', 'addr', 'adresse', 'location', 'ville', 'city', 'street']
   );
 
-  mapping.zone = findBest(
-    [
-      /منطقة/i,
-      /المنطقة/i,
-      /zone/i,
-      /محافظة/i,
-      /المحافظة/i,
-      /مدينة/i,
-      /المدينة/i,
-      /region/i,
-      /governorate/i,
-      /wilaya/i,
-      /state/i,
-      /area/i,
-    ],
-    ['zone', 'region', 'gov', 'wilaya', 'area', 'city']
-  );
-
   mapping.codAmount = findBest(
     [
       /مبلغ.?التحصيل/i,
@@ -357,21 +337,6 @@ export function autoDetectMapping(headers: string[], sampleRows?: Record<string,
     ['note', 'comment', 'remark', 'obs', 'instruction']
   );
 
-  mapping.merchantCode = findBest(
-    [
-      /كود.?التاجر/i,
-      /كود.?الفرع/i,
-      /رقم.?التاجر/i,
-      /كود.?العميل/i,
-      /merchant.?code/i,
-      /reference.?client/i,
-      /numero.?client/i,
-      /vendor.?id/i,
-      /client.?code/i,
-    ],
-    ['code', 'ref', 'vendor', 'client', 'reference']
-  );
-
   return mapping;
 }
 
@@ -424,7 +389,7 @@ export const ColumnMapper: React.FC<ColumnMapperProps> = ({
     }
   }, [companyId, headersKey, excelHeaders, onMappingChange, sampleRows]);
 
-  const detected = Object.values(mapping).filter(Boolean).length;
+  const detected = SYSTEM_FIELDS.filter(f => mapping[f.key]).length;
   const total = SYSTEM_FIELDS.length;
 
   return (

@@ -55,10 +55,25 @@ export const serverCreateOrder = async (order: OrderItem): Promise<OrderItem> =>
   return mapOrder(res.data);
 };
 
+export interface BulkImportReport {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+  createdOrders: OrderItem[];
+}
+
 export const serverBulkCreateOrders = async (
   orders: OrderItem[]
-): Promise<{ created: number; createdOrders: OrderItem[] }> => {
-  const res = await apiClient.request<{ success: boolean; created: number; createdOrders: ApiRecord[] }>(
+): Promise<BulkImportReport> => {
+  const res = await apiClient.request<{
+    success: boolean;
+    created: number;
+    updated?: number;
+    skipped?: number;
+    errors?: string[];
+    createdOrders: ApiRecord[];
+  }>(
     '/orders/bulk',
     {
       method: 'POST',
@@ -66,7 +81,6 @@ export const serverBulkCreateOrders = async (
         orders: orders.map(o => ({
           waybill: o.waybill,
           companyName: o.companyName,
-          merchantCode: o.merchantCode,
           pieceCount: o.pieceCount,
           description: o.description,
           notes: o.notes,
@@ -86,7 +100,13 @@ export const serverBulkCreateOrders = async (
       },
     }
   );
-  return { created: res.created || 0, createdOrders: (res.createdOrders || []).map(mapOrder) };
+  return {
+    created: res.created || 0,
+    updated: res.updated || 0,
+    skipped: res.skipped || 0,
+    errors: Array.isArray(res.errors) ? res.errors.filter((e): e is string => typeof e === 'string') : [],
+    createdOrders: (res.createdOrders || []).map(mapOrder),
+  };
 };
 
 export const serverGetOrderStats = async (): Promise<Record<string, unknown>> => {
@@ -94,24 +114,42 @@ export const serverGetOrderStats = async (): Promise<Record<string, unknown>> =>
   return res.data;
 };
 
-export const serverUpdateOrder = async (orderId: string, fields: Partial<OrderItem>): Promise<void> => {
-  await apiClient.request(`/orders/${orderId}`, {
+function toValidIsoDate(val?: string): string | undefined {
+  if (!val || typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  return trimmed;
+}
+
+export const serverUpdateOrder = async (
+  orderId: string,
+  fields: Partial<OrderItem>,
+  timelineNotes?: string
+): Promise<OrderItem> => {
+  const shouldClearSubStatus =
+    fields.status !== undefined &&
+    !['OK', 'COLLECTED', 'RETURNED_TO_SENDER'].includes(fields.status);
+  const res = await apiClient.request<{ success: boolean; data: ApiRecord }>(`/orders/${orderId}`, {
     method: 'PUT',
     body: {
       status: fields.status,
-      subStatus: fields.subStatus,
+      subStatus: shouldClearSubStatus ? null : fields.subStatus,
       collectedAmount: fields.collectedAmount,
       holdReason: fields.holdReason,
-      postponedUntil: fields.postponedUntil || undefined,
+      postponedUntil: toValidIsoDate(fields.postponedUntil),
       courierId: fields.courierId,
       courierName: fields.courierName,
       sheetNumber: fields.sheetNumber,
       partialDetails: fields.partialDetails,
-      deliveredAt: fields.deliveredAt || undefined,
+      deliveredAt: toValidIsoDate(fields.deliveredAt),
       notes: fields.notes,
       description: fields.description,
+      timelineNotes: timelineNotes?.trim() ? timelineNotes.trim().slice(0, 1000) : undefined,
     },
   });
+  return mapOrder(res.data);
 };
 
 export const serverUpdateOrderStatus = async (
@@ -126,6 +164,16 @@ export const serverUpdateOrderStatus = async (
     subStatus: subStatus as OrderItem['subStatus'],
     collectedAmount: amount,
     ...extraFields,
+  });
+};
+
+export const serverReactivateOrder = async (
+  orderId: string,
+  input: { to: 'OD' | 'BL'; courierId?: string; note?: string }
+): Promise<void> => {
+  await apiClient.request(`/orders/${orderId}/reactivate`, {
+    method: 'POST',
+    body: input,
   });
 };
 
@@ -247,6 +295,8 @@ function mapOrder(o: ApiRecord): OrderItem {
     courierId: asOptionalStr(o.courierId),
     courierName: asOptionalStr(o.courierName),
     courierCommission: typeof o.courierCommission === 'number' ? o.courierCommission : undefined,
+    deliveredByCourierId: asOptionalStr(o.deliveredByCourierId),
+    deliveredByCourierName: asOptionalStr(o.deliveredByCourierName),
     shippingDate: asStr(o.shippingDate),
     holdReason: asOptionalStr(o.holdReason),
     postponedUntil: asOptionalStr(o.postponedUntil),
@@ -259,6 +309,8 @@ function mapOrder(o: ApiRecord): OrderItem {
     returnedBy: asOptionalStr(o.returnedBy),
     companyId: asOptionalStr(o.companyId),
     settlementId: asOptionalStr(o.settlementId),
+    supplyId: asOptionalStr(o.supplyId),
+    closureId: asOptionalStr((o as Record<string, unknown>).closureId),
     companyCommission: typeof o.companyCommission === 'number' ? o.companyCommission : undefined,
     timeline: timelineRaw.map(t => ({
       title: asStr(t.title),
@@ -286,5 +338,6 @@ function mapSheet(s: ApiRecord): SheetItem {
     date: asStr(s.date),
     zone: asStr(s.zone),
     orderIds,
+    companyId: asOptionalStr(s.companyId),
   };
 }

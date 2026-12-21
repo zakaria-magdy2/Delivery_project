@@ -1,5 +1,7 @@
 // الأنواع الموحدة للنظام - كل أنواع البيانات تمر من هنا
 // حتى تبقى الخدمات والصفحات مستقلة عن مصدر التخزين
+// ملاحظة: import type فقط من dataRepository (يُمحى عند البناء — بلا دورة تنفيذية)
+import type { LocalReturnTransaction } from '../services/dataRepository';
 
 export interface CompanyItem {
   id: string;
@@ -63,6 +65,8 @@ export interface OrderItem {
   settledAt?: string; // تاريخ ووقت توريد الحساب للشركة (COLLECTED)
   settledBy?: string; // المستخدم الذي قام باعتماد توريد الحساب
   settlementId?: string; // مرجع سجل التقفيل — يمنع إعادة احتساب نفس الأوردر
+  supplyId?: string; // مرجع توريد الشركة الجديد — منفصل عن settlementId التاريخي
+  closureId?: string; // مرجع إقفال الشركة المفتوح — لا يغيّر الحالة ولا يورّد
   timeline: TimelineEvent[];
 }
 
@@ -82,12 +86,15 @@ export interface SheetItem {
   date: string;
   zone: string;
   orderIds: string[];
+  companyId?: string;
 }
 
 export interface BulkImportResult {
   orders: OrderItem[];
   added: number;
   updated: number;
+  skipped: number;
+  errors: string[];
 }
 
 export interface BackupSnapshot {
@@ -99,6 +106,17 @@ export interface BackupSnapshot {
   couriers: CourierItem[];
   sheets: SheetItem[];
   archive?: OrderItem[]; // أرشيف المرتجعات (اختياري للتوافق مع النسخ القديمة)
+  // v2: أقسام اختيارية للتوافق مع النسخ القديمة (v1 بلا هذه المفاتيح تُستعاد مع
+  // الحفاظ على البيانات الحالية لهذه الأقسام + إصلاح المراجع المعلقة فقط).
+  // import type فقط — يُمحى عند البناء ولا ينشئ دورة تنفيذية مع dataRepository.
+  zones?: string[];
+  settlements?: Record<string, unknown>[];
+  returns?: LocalReturnTransaction[];
+  sheetClosures?: Record<string, unknown>[];
+  companySupplies?: Record<string, unknown>[];
+  commissionHistory?: Record<string, unknown>[];
+  companyClosures?: Record<string, unknown>[];
+  supplyPayments?: Record<string, unknown>[];
 }
 
 export interface CreateOrderResult {
@@ -107,17 +125,17 @@ export interface CreateOrderResult {
   message: string;
 }
 
-// Column mapping for Excel import — maps system fields to Excel column names
+// Column mapping for Excel import — maps system fields to Excel column names.
+// zone/region وmerchantCode أُخرجا من سير الاستيراد بقرار معتمد: المنطقة من
+// القائمة الافتراضية، وكود التاجر لا يُستخدم في الاستيراد (يبقى في البيانات القديمة).
 export interface ColumnMapping {
   waybill: string;
   customerName: string;
   phone: string;
   address: string;
-  zone: string;
   codAmount: string;
   senderName: string;
   packageType: string;
-  merchantCode: string;
   pieceCount: string;
   description: string;
   notes: string;
@@ -128,11 +146,9 @@ export const DEFAULT_COLUMN_MAPPING: ColumnMapping = {
   customerName: '',
   phone: '',
   address: '',
-  zone: '',
   codAmount: '',
   senderName: '',
   packageType: '',
-  merchantCode: '',
   pieceCount: '',
   description: '',
   notes: '',

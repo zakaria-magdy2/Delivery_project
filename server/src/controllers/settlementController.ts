@@ -1,9 +1,8 @@
 import { Request, Response } from 'express';
-import { settlementService } from '../services/settlementService';
+import { settlementService, closeErrorInfo } from '../services/settlementService';
 import { schemas } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
 import { auditFromReq } from '../services/auditService';
-import { AppError } from '../utils/errors';
 
 function resolveSheets(data: { sheetNumber?: string; sheetNumbers?: string[] }): string[] {
   const list = [...(data.sheetNumbers || [])];
@@ -42,25 +41,21 @@ export class SettlementController {
         sheets: sheetNumbers,
         records: result.records.length,
       });
-      res.status(201).json({ success: true, ...result, message: 'تم تقفيل حساب الشركة بنجاح' });
-    } catch (err) {
-      // أخطاء الشغل المهيكلة (مثل STALE_PREVIEW) تمر بحالتها وكودها كما هي
-      if (err instanceof AppError) {
-        res.status(err.statusCode).json({ success: false, error: err.message, code: err.code });
+      // نجاح كامل → 201 بنفس الشكل القديم (+results/errors للتوسع).
+      // نجاح جزئي (دفعة متعددة) → 200 مع تفاصيل كل شيت.
+      if (result.errors.length === 0) {
+        res.status(201).json({ success: true, ...result, message: 'تم تقفيل حساب الشركة بنجاح' });
         return;
       }
-      const message = err instanceof Error ? err.message : 'فشل التقفيل';
-      // سباق تقفيل متزامن: قيد القاعدة الفريد يرفض الثاني — يُترجم لنفس كود التكرار
-      const isUniqueViolation =
-        (err as { code?: string }).code === 'P2002' || message.includes('settlements_scope_key');
-      const already = message.includes('من قبل') || isUniqueViolation;
-      res.status(already ? 409 : 400).json({
-        success: false,
-        error: isUniqueViolation && !message.includes('من قبل')
-          ? 'تم تقفيل هذه الشركة لهذا الشيت من قبل — لا يمكن التقفيل مرتين'
-          : message,
-        code: already ? 'ALREADY_SETTLED' : 'SETTLEMENT_ERROR',
+      res.status(200).json({
+        success: true,
+        ...result,
+        message: `تم تقفيل ${result.records.length} سجل مع ${result.errors.length} أخطاء — راجع تفاصيل كل شيت`,
       });
+    } catch (err) {
+      // نطاق الشيت الواحد يرمي (السلوك القديم) — يُترجم عبر نفس المترجم الموحد
+      const info = closeErrorInfo(err);
+      res.status(info.status).json({ success: false, error: info.message, code: info.code });
     }
   });
 

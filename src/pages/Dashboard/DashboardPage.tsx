@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { OrderItem } from '../../types';
 import { getTodayDateStr } from '../../utils/dateUtils';
+import { operationalOrders, isOkOperational } from '../../services/operationLists';
 
 interface DashboardPageProps {
   orders: OrderItem[];
@@ -20,10 +21,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ orders, onViewDeta
         ? (o.shippingDate as string).slice(0, 10)
         : '';
 
-  // تصفية الأوردرات النشطة (المرتجعات في الأرشيف المنفصل ولا تظهر هنا)
-  const activeOrders = orders;
+  // الأوردرات التشغيلية فقط: COLLECTED والمرتجعة فعليا في الأرشيف المنفصل
+  // ولا تظهر هنا (محليا تُنقل تلقائيا، وخادميا تُستبعد بهذا الفلتر)
+  const activeOrders = operationalOrders(orders);
 
-  const okOrders = activeOrders.filter(o => o.status === 'OK' || o.status === 'COLLECTED');
+  // صف الأوكيهات = OK فقط — COLLECTED وُرّدت فلوسها وليست تشغيلا يوميا
+  const okOrders = activeOrders.filter(isOkOperational);
 
   const counts = {
     total: activeOrders.length,

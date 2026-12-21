@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DATA_MODE } from './config/dataMode';
 import { Sidebar } from './components/layout/Sidebar';
@@ -79,14 +79,30 @@ const AppContent: React.FC = () => {
     fetchReturnTransactions,
     handleCreateReturnTransactions,
     handleCompleteReturn,
+    handleCompleteReturns,
     handleCancelReturn,
     handlePreviewSettlement,
     handleCloseCompanySettlement,
+    handleEligibleSupplyOrders,
+    handleCreateSupply,
+    handleVoidSupply,
+    handleFinanceLedger,
+    handleEligibleClosureOrders,
+    handleCreateClosure,
+    handleVoidClosure,
+    handleCreatePayment,
+    handleVoidPayment,
+    handleClosureAccount,
+    handleClosureStatement,
+    handleLookupBill,
+    handleCreateExchange,
+    handleResolveExchange,
     handleAccountingSummary,
     handlePerformanceSummary,
     handleAddCompany,
     handleUpdateCompany,
     handleDeleteCompany,
+    handleCompanyCommissionHistory,
     handleImportPickupOrders,
     handleAddCourier,
     handleDeleteCourier,
@@ -96,9 +112,16 @@ const AppContent: React.FC = () => {
     handleDeleteZone,
     handleSaveSheet,
     handleBatchUpdateOrders,
+    handleReactivateOrders,
     handleTransferOrders,
     handleResetData,
+    handleListClosures,
   } = useLogisticsData();
+
+  const listOpenClosures = useCallback(
+    (companyId: string) => handleListClosures({ companyId, status: 'Open' }),
+    [handleListClosures]
+  );
 
   const [hashDetail, setHashDetail] = useState(() => getHashDetail());
 
@@ -171,6 +194,11 @@ const AppContent: React.FC = () => {
                     <OrderDetailsPage
                       orderId={hashDetail.value!}
                       orders={detailOrders}
+                      companies={companies}
+                      couriers={couriers}
+                      onLookupBill={handleLookupBill}
+                      onCreateExchange={handleCreateExchange}
+                      onResolveExchange={handleResolveExchange}
                       onBack={() => {
                         window.history.back();
                       }}
@@ -190,7 +218,7 @@ const AppContent: React.FC = () => {
                 </ErrorBoundary>
               ) : orderDetailsId ? (
                 <ErrorBoundary fallbackTitle="تعذر عرض تفاصيل الأوردر">
-                  <OrderDetailsPage orderId={orderDetailsId} orders={detailOrders} onBack={closeDetails} />
+                  <OrderDetailsPage orderId={orderDetailsId} orders={detailOrders} companies={companies} couriers={couriers} onLookupBill={handleLookupBill} onCreateExchange={handleCreateExchange} onResolveExchange={handleResolveExchange} onBack={closeDetails} />
                 </ErrorBoundary>
               ) : (
                 <>
@@ -207,6 +235,7 @@ const AppContent: React.FC = () => {
                         onAddCompany={handleAddCompany}
                         onUpdateCompany={handleUpdateCompany}
                         onDeleteCompany={handleDeleteCompany}
+                        onCompanyCommissionHistory={handleCompanyCommissionHistory}
                       />
                     </ErrorBoundary>
                   )}
@@ -236,7 +265,7 @@ const AppContent: React.FC = () => {
 
                   {currentTab === 'search' && (
                     <ErrorBoundary fallbackTitle="تعذر فتح شاشة البحث">
-                      <SearchPage orders={orders} onViewDetails={openDetails} />
+                      <SearchPage orders={orders} archiveOrders={archiveOrders} onViewDetails={openDetails} onLookupBill={handleLookupBill} />
                     </ErrorBoundary>
                   )}
 
@@ -274,6 +303,7 @@ const AppContent: React.FC = () => {
                       <CourierReturnPage
                         sheets={sheets}
                         couriers={couriers}
+                        companies={companies}
                         orders={orders}
                         currentUser={currentUser}
                         onBatchUpdateOrders={handleBatchUpdateOrders}
@@ -316,6 +346,7 @@ const AppContent: React.FC = () => {
                         onFetchTransactions={fetchReturnTransactions}
                         onCreateReturns={handleCreateReturnTransactions}
                         onCompleteReturn={handleCompleteReturn}
+                        onCompleteReturns={handleCompleteReturns}
                         onCancelReturn={handleCancelReturn}
                         onViewDetails={openDetails}
                       />
@@ -346,7 +377,20 @@ const AppContent: React.FC = () => {
                   {currentTab === 'accounting' && (
                     <ErrorBoundary fallbackTitle="تعذر فتح كشف الحساب">
                       <AccountingPage
+                        companies={companies}
                         onFetchAccounting={handleAccountingSummary}
+                        onEligibleSupplyOrders={handleEligibleSupplyOrders}
+                        onCreateSupply={handleCreateSupply}
+                        onVoidSupply={handleVoidSupply}
+                        onListOpenClosures={listOpenClosures}
+                        onFinanceLedger={handleFinanceLedger}
+                        onEligibleClosureOrders={handleEligibleClosureOrders}
+                        onCreateClosure={handleCreateClosure}
+                        onVoidClosure={handleVoidClosure}
+                        onCreatePayment={handleCreatePayment}
+                        onVoidPayment={handleVoidPayment}
+                        onClosureAccount={handleClosureAccount}
+                        onClosureStatement={handleClosureStatement}
                         onViewDetails={openDetails}
                       />
                     </ErrorBoundary>

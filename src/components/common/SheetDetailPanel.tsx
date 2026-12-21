@@ -11,6 +11,8 @@ import { STATUS_COLORS, STATUS_LETTERS } from '../../utils/orderStatus';
 import { formatArabicDateTime, toDateOnly } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
 import { sanitizeInput } from '../../security/sanitizer';
+import { resolveCancelExplanation } from '../../utils/cancelReason';
+import { mergeOrderNotes } from '../../utils/orderNotes';
 
 export type SheetDetailAction = {
   mainAction: string;
@@ -138,10 +140,13 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
       playBeep('error');
       return;
     }
-    if (bulkAction.mainAction === 'CANCELLED' && !bulkAction.cancelReason.trim()) {
-      setFeedback({ type: 'error', text: 'للإلغاء اكتب السبب' });
-      playBeep('error');
-      return;
+    if (bulkAction.mainAction === 'CANCELLED') {
+      const explanation = resolveCancelExplanation(bulkAction.cancelReason, bulkAction.quickNote);
+      if (!explanation.ok) {
+        setFeedback({ type: 'error', text: explanation.error });
+        playBeep('error');
+        return;
+      }
     }
     if (bulkAction.mainAction === 'POSTPONED' && !bulkAction.postponeDate) {
       setFeedback({ type: 'error', text: 'للتأجيل اختر التاريخ' });
@@ -214,16 +219,25 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
             finalCollected = bulkAction.amount;
             notes = `تحصيل مصاريف الشحن فقط (${finalCollected} ج.م) وارتجاع الشحنة — تعالج عبر معاملة إرجاع منفصلة`;
           } else if (bulkAction.subAction === 'EXCHANGE') {
-            finalCollected = bulkAction.amount >= 0 ? bulkAction.amount : 0;
-            notes = `استبدال طرد${finalCollected > 0 ? ` واستلام مبلغ (${finalCollected} ج.م)` : ''} — يعالج عبر معاملة إرجاع منفصلة`;
+            // الاستبدال يقبل السالب (المندوب يدفع للعميل) والصفر — قاعدة معتمدة
+            finalCollected = Number.isFinite(bulkAction.amount) ? bulkAction.amount : 0;
+            notes =
+              `استبدال طرد` +
+              (finalCollected > 0
+                ? ` واستلام مبلغ (${finalCollected} ج.م)`
+                : finalCollected < 0
+                  ? ` ودفع المندوب للعميل (${Math.abs(finalCollected)} ج.م)`
+                  : '') +
+              ` — يعالج عبر معاملة إرجاع منفصلة`;
           }
         } else if (bulkAction.mainAction === 'CR') {
           newStatus = 'CR';
           notes = 'رفض استلام ورفض دفع الشحن (CR)';
         } else if (bulkAction.mainAction === 'CANCELLED') {
           newStatus = 'CANCELLED';
-          holdReason = sanitizeInput(bulkAction.cancelReason);
-          notes = `Cancel Shipment — السبب: ${bulkAction.cancelReason}`;
+          const explanation = resolveCancelExplanation(bulkAction.cancelReason, bulkAction.quickNote);
+          holdReason = sanitizeInput(explanation.reason);
+          notes = `Cancel Shipment — السبب: ${explanation.reason}`;
         } else if (bulkAction.mainAction === 'POSTPONED') {
           newStatus = 'POSTPONED';
           postponedUntil = bulkAction.postponeDate;
@@ -233,11 +247,12 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           notes = 'متابعة — الأوردر بالمكتب والعميل لا يرد';
         }
 
-        // إلحاق الملاحظات اليدوية والسريعة بسجل العملية
+        // إلحاق الملاحظات اليدوية والسريعة بسجل العملية وحفظها في حقل notes الدائم للأوردر
         const userNotes = sanitizeInput(bulkAction.notes || '');
         const quickNote = bulkAction.quickNote || '';
         const extraNotes = [userNotes, quickNote].filter(Boolean).join(' — ');
         if (extraNotes) notes = notes ? `${notes} — ${extraNotes}` : extraNotes;
+        const mergedNotes = mergeOrderNotes(o.notes, extraNotes);
 
         const isPartialReturn =
           newStatus === 'OK' &&
@@ -248,6 +263,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           status: newStatus,
           subStatus,
           collectedAmount: finalCollected,
+          notes: mergedNotes,
           holdReason: bulkAction.mainAction === 'CANCELLED' ? holdReason : o.holdReason,
           postponedUntil: postponedUntil ?? o.postponedUntil,
           partialDetails: isPartialReturn
@@ -257,8 +273,12 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 ? `استبدال طرد — المحصل ${finalCollected} ج.م`
                 : 'رفض العميل استلام الطرد ودفع مصاريف الشحن فقط'
             : o.partialDetails,
-          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق
-          deliveredAt: newStatus === 'OK' && o.status !== 'OK' ? new Date().toISOString() : o.deliveredAt,
+          // السيرفر يقبل تاريخا بصيغة قياسية فقط — نص العرض العربي يرفضه التحقق.
+          // تاريخ التسليم الفعلي عند OK وCR (أساس محاسبة التسليم).
+          deliveredAt:
+            (newStatus === 'OK' || newStatus === 'CR') && o.status !== newStatus
+              ? new Date().toISOString()
+              : o.deliveredAt,
           timeline: [
             ...(o.timeline || []),
             {
@@ -392,6 +412,7 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                 <th className="p-3">العنوان</th>
                 <th className="p-3 text-center">السعر</th>
                 <th className="p-3 text-center">الحالة</th>
+                <th className="p-3">الملاحظات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 font-bold">
@@ -455,6 +476,17 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
                       <div className="inline-flex items-center gap-1.5 justify-center">
                         <StatusBadge status={o.status} subStatus={o.subStatus} />
                       </div>
+                    </td>
+                    <td className="p-3 text-[11px] font-normal text-zinc-700 max-w-[200px]">
+                      {[
+                        o.notes,
+                        o.holdReason && o.holdReason !== o.notes ? `السبب: ${o.holdReason}` : '',
+                        o.status === 'POSTPONED' && o.postponedUntil
+                          ? `مؤجل لـ ${toDateOnly(o.postponedUntil)}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' | ') || '-'}
                     </td>
                   </tr>
                 );
@@ -589,11 +621,11 @@ export const SheetDetailPanel: React.FC<SheetDetailPanelProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-zinc-700">ملاحظات وتفاصيل:</label>
+            <label className="block text-zinc-700">الملاحظات:</label>
             <textarea
               value={bulkAction.notes || ''}
               onChange={e => setBulkAction(prev => ({ ...prev, notes: e.target.value }))}
-              placeholder="اكتب أي تفاصيل إضافية هنا..."
+              placeholder="اكتب الملاحظات هنا (تُحفظ مع الأوردر وتظل ظاهرة في كل الصفحات)..."
               rows={2}
               className="w-full bg-[#fbfbfa] border border-zinc-300 p-3 rounded-lg text-xs font-bold text-zinc-900 focus:outline-none focus:border-zinc-500"
             />

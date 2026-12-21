@@ -1,5 +1,6 @@
 import { prisma } from '../config/database';
 import { Prisma } from '@prisma/client';
+import { AppError } from '../utils/errors';
 
 export class CourierService {
   async findMany(search?: string, pagination?: { page: number; limit: number }) {
@@ -56,9 +57,31 @@ export class CourierService {
 
   async delete(id: string) {
     return prisma.$transaction(async (tx) => {
-      const orderCount = await tx.order.count({ where: { courierId: id } });
-      if (orderCount > 0) {
-        throw new Error('لا يمكن حذف المندوب لوجود أوردرات مرتبطة به');
+      const courier = await tx.courier.findUnique({ where: { id }, select: { id: true, name: true } });
+      if (!courier) {
+        throw new AppError('المندوب غير موجود', 404, 'NOT_FOUND');
+      }
+      // نفس حماية السباق في حذف الشركة: قفل الكتابة لحظيا (FK هنا SET NULL/RESTRICT
+      // لا يغني عن الفحص الصريح برسالة واضحة).
+      await tx.$executeRawUnsafe('LOCK TABLE "orders", "archive_orders", "sheets" IN SHARE MODE');
+      const [orderCount, attributedCount, archiveCount, sheetCount] = await Promise.all([
+        tx.order.count({ where: { courierId: id } }),
+        tx.order.count({ where: { deliveredByCourierId: id } }),
+        // الأرشيف بالمعرف فقط — الأسماء النصية (غير فريدة) تُحفظ للعرض ولا تمنع الحذف
+        tx.archiveOrder.count({ where: { courierId: id } }),
+        tx.sheet.count({ where: { courierId: id } }),
+      ]);
+      const parts: string[] = [];
+      if (orderCount > 0) parts.push(`أوردرات مسندة: ${orderCount}`);
+      if (attributedCount > 0) parts.push(`أوردرات بإسناد تسليم محفوظ: ${attributedCount}`);
+      if (archiveCount > 0) parts.push(`سجلات أرشيف: ${archiveCount}`);
+      if (sheetCount > 0) parts.push(`شيتات: ${sheetCount}`);
+      if (parts.length > 0) {
+        throw new AppError(
+          `لا يمكن حذف المندوب لأنه مرتبط بأوردرات موجودة. يجب تصفية أوردراته أولًا، وبعد عدم وجود أوردرات مرتبطة به يمكن حذفه. (المرتبط حاليا: ${parts.join('، ')})`,
+          409,
+          'COURIER_HAS_REFERENCES'
+        );
       }
       return tx.courier.delete({ where: { id } });
     });

@@ -83,20 +83,16 @@ export class OrderController {
     res.status(201).json({ success: true, data: order, message: 'تم إنشاء الأوردر بنجاح' });
   });
   
-  // Bulk create/upsert orders
+  // Bulk create/upsert orders — per-row reporting (created/updated/skipped/errors).
+  // Row-level problems (missing waybill, bad amounts) are reported per row by
+  // the service instead of aborting the whole batch.
   bulkCreateOrders = asyncHandler(async (req: Request, res: Response) => {
     const data = req.body;
     if (!Array.isArray(data.orders) || data.orders.length === 0) {
       throw new ValidationError('قائمة الأوردرات مطلوبة');
     }
-    
-    const validatedOrders = data.orders.map((o: Record<string, unknown>, idx: number) => {
-      if (!o.waybill || typeof o.waybill !== 'string') {
-        throw new ValidationError(`الأوردر رقم ${idx + 1}: رقم البوليصة مطلوب`);
-      }
-      if (o.codAmount !== undefined && typeof o.codAmount !== 'number') {
-        throw new ValidationError(`الأوردر رقم ${idx + 1}: السعر يجب أن يكون رقم`);
-      }
+
+    const validatedOrders = data.orders.map((o: Record<string, unknown>) => {
       // Allowlist: only accept known fields to prevent mass assignment
       const allowed: Record<string, unknown> = {};
       const allowKeys = ['waybill','companyName','merchantCode','pieceCount','description','notes','customerName','phone','address','zone','senderName','packageType','allowOpen','codAmount','shippingDate','companyId','companyCommission','status','subStatus','collectedAmount','sheetNumber','courierId','courierName'];
@@ -127,12 +123,13 @@ export class OrderController {
       return;
     }
 
-    // Prepare update data with date conversions
-    const updateData: Record<string, unknown> = { ...data };
-    if (data.postponedUntil) updateData.postponedUntil = new Date(data.postponedUntil);
-    if (data.deliveredAt) updateData.deliveredAt = new Date(data.deliveredAt);
+    // Prepare update data with date conversions; keep timelineNotes separate from Order columns
+    const { timelineNotes, ...rest } = data;
+    const updateData: Record<string, unknown> = { ...rest };
+    if (rest.postponedUntil) updateData.postponedUntil = new Date(rest.postponedUntil);
+    if (rest.deliveredAt) updateData.deliveredAt = new Date(rest.deliveredAt);
     
-    const order = await orderService.update(id, updateData, req.user?.name);
+    const order = await orderService.update(id, updateData, req.user?.name, timelineNotes);
     res.json({ success: true, data: order, message: 'تم تحديث الأوردر بنجاح' });
   });
   
@@ -165,6 +162,20 @@ export class OrderController {
     res.json({ success: true, ...result, message: `تم تحديث ${result.count} أوردر` });
   });
   
+  // Reactivate a CR/CANCELLED order toward delivery (OD with courier, or BL).
+  // The only allowed path back to delivery — ordinary updates/imports/sheets refuse it.
+  reactivateOrder = asyncHandler(async (req: Request, res: Response) => {
+    const { id } = schemas.idParam.parse(req.params);
+    const data = schemas.reactivateOrder.parse(req.body);
+    const order = await orderService.reactivate(
+      id,
+      { to: data.to, courierId: data.courierId, note: data.note },
+      req.user?.name
+    );
+    auditFromReq(req, 'REACTIVATE', 'order', id, { from: order.previousStatus, to: data.to });
+    res.json({ success: true, data: order, message: 'تمت إعادة تفعيل الشحنة للتسليم' });
+  });
+
   // Delete order
   deleteOrder = asyncHandler(async (req: Request, res: Response) => {
     const { id } = schemas.idParam.parse(req.params);

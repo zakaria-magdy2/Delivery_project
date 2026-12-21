@@ -3,12 +3,16 @@ import type { CompanyItem } from '../../types';
 import { sanitizeInput } from '../../security/sanitizer';
 import { getTodayDateStr } from '../../utils/dateUtils';
 import { playBeep } from '../../services/soundService';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { CompanyDetails } from './CompanyDetails';
+import type { CompanyCommissionHistoryEntry } from '../../services/serverData';
 
 interface CompaniesPageProps {
   companies: CompanyItem[];
   onAddCompany: (newComp: CompanyItem) => void | Promise<void>;
   onDeleteCompany: (id: string) => void | Promise<void>;
-  onUpdateCompany: (id: string, updates: Partial<CompanyItem>) => void | Promise<void>;
+  onUpdateCompany: (id: string, updates: Partial<CompanyItem> & { commissionReason?: string }) => void | Promise<void>;
+  onCompanyCommissionHistory: (companyId: string) => Promise<CompanyCommissionHistoryEntry[] | Record<string, unknown>[]>;
 }
 
 export const CompaniesPage: React.FC<CompaniesPageProps> = ({
@@ -16,20 +20,32 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
   onAddCompany,
   onDeleteCompany,
   onUpdateCompany,
+  onCompanyCommissionHistory,
 }) => {
   const [name, setName] = useState<string>('');
   const [phone, setPhone] = useState<string>('');
   const [commission, setCommission] = useState<number>(0);
   const [notes, setNotes] = useState<string>('');
-  const [feedback, setFeedback] = useState<string>('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState<Partial<CompanyItem>>({});
+  const [editForm, setEditForm] = useState<Partial<CompanyItem> & { commissionReason?: string }>({});
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+
+  const detailsCompany = detailsId ? companies.find(c => c.id === detailsId) || null : null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = sanitizeInput(name);
     if (!cleanName) {
-      setFeedback('يرجى كتابة اسم الشركة');
+      setFeedback({ type: 'error', text: 'يرجى كتابة اسم الشركة' });
+      playBeep('error');
+      return;
+    }
+    if (cleanName.length < 2) {
+      setFeedback({ type: 'error', text: 'اسم الشركة يجب أن يكون حرفين على الأقل' });
+      playBeep('error');
       return;
     }
 
@@ -48,10 +64,10 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
       setPhone('');
       setCommission(0);
       setNotes('');
-      setFeedback(`تمت إضافة شركة [${cleanName}] بنجاح`);
+      setFeedback({ type: 'success', text: `تمت إضافة شركة [${cleanName}] بنجاح` });
       playBeep('success');
     } catch (err) {
-      setFeedback(`فشل إضافة الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      setFeedback({ type: 'error', text: `فشل إضافة الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}` });
       playBeep('error');
     }
   };
@@ -71,10 +87,10 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
       await onUpdateCompany(id, editForm);
       setEditingId(null);
       setEditForm({});
-      setFeedback('تم تحديث بيانات الشركة بنجاح');
+      setFeedback({ type: 'success', text: 'تم تحديث بيانات الشركة بنجاح' });
       playBeep('success');
     } catch (err) {
-      setFeedback(`فشل تحديث الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      setFeedback({ type: 'error', text: `فشل تحديث الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}` });
       playBeep('error');
     }
   };
@@ -84,15 +100,24 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
     setEditForm({});
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`هل أنت متأكد من حذف شركة [${name}]؟`)) return;
+  const handleDelete = (id: string, name: string) => {
+    setPendingDelete({ id, name });
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete || isDeleting) return;
+    setIsDeleting(true);
     try {
-      await onDeleteCompany(id);
-      setFeedback(`تم حذف شركة [${name}] بنجاح`);
+      await onDeleteCompany(pendingDelete.id);
+      setFeedback({ type: 'success', text: `تم حذف شركة [${pendingDelete.name}] بنجاح` });
       playBeep('success');
+      setPendingDelete(null);
     } catch (err) {
-      setFeedback(`فشل حذف الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
+      setFeedback({ type: 'error', text: `فشل حذف الشركة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}` });
       playBeep('error');
+      setPendingDelete(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -101,13 +126,29 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
       <div>
         <h2 className="text-lg font-semibold text-zinc-900">إدارة الشركات</h2>
         <p className="text-xs text-zinc-500 mt-0.5">
-          إضافة وتعديل بيانات الشركات لربط شيتات البيك أب والحسابات بها
+          إضافة وتعديل بيانات الشركات لربط شيتات البيك أب والحسابات بها — اضغط اسم الشركة لعرض تفاصيلها وسجل عمولاتها
         </p>
       </div>
 
-      {feedback && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-medium">
-          {feedback}
+      {detailsCompany && (
+        <CompanyDetails
+          company={detailsCompany}
+          onFetchHistory={onCompanyCommissionHistory}
+          onBack={() => setDetailsId(null)}
+        />
+      )}
+
+      {!detailsCompany && (
+        <>
+          {feedback && (
+        <div
+          className={`p-3.5 rounded-lg border text-xs font-medium ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+              : 'bg-rose-50 text-rose-900 border-rose-300'
+          }`}
+        >
+          {feedback.text}
         </div>
       )}
 
@@ -208,7 +249,14 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
                           autoFocus
                         />
                       ) : (
-                        <span className="font-semibold text-zinc-900">{c.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setDetailsId(c.id)}
+                          className="font-semibold text-blue-700 hover:text-blue-900 underline underline-offset-2 decoration-dotted cursor-pointer"
+                          title="عرض تفاصيل الشركة وسجل العمولات"
+                        >
+                          {c.name}
+                        </button>
                       )}
                     </td>
                     <td className="p-3">
@@ -225,13 +273,24 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
                     </td>
                     <td className="p-3 text-center">
                       {isEditing ? (
-                        <input
-                          type="number"
-                          min="0"
-                          value={editForm.commission || 0}
-                          onChange={e => setEditForm({ ...editForm, commission: Number(e.target.value) })}
-                          className="w-24 mx-auto bg-[#fbfbfa] border border-zinc-300 px-2 py-1.5 rounded-md font-mono font-bold text-zinc-700 focus:outline-none"
-                        />
+                        <div className="space-y-1">
+                          <input
+                            type="number"
+                            min="0"
+                            value={editForm.commission || 0}
+                            onChange={e => setEditForm({ ...editForm, commission: Number(e.target.value) })}
+                            className="w-24 mx-auto bg-[#fbfbfa] border border-zinc-300 px-2 py-1.5 rounded-md font-mono font-bold text-zinc-700 focus:outline-none"
+                          />
+                          {Number(editForm.commission ?? 0) !== Number(c.commission ?? 0) && (
+                            <input
+                              type="text"
+                              value={editForm.commissionReason || ''}
+                              onChange={e => setEditForm({ ...editForm, commissionReason: e.target.value })}
+                              placeholder="سبب تغيير العمولة (يُسجَّل)"
+                              className="w-full bg-[#fbfbfa] border border-amber-300 px-2 py-1 rounded-md text-[11px] text-zinc-900 focus:outline-none"
+                            />
+                          )}
+                        </div>
                       ) : (
                         <span className="font-mono font-bold bg-zinc-100 text-zinc-700 px-2.5 py-1 rounded-md">
                           {c.commission ?? 0}
@@ -291,6 +350,17 @@ export const CompaniesPage: React.FC<CompaniesPageProps> = ({
           </table>
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        description={pendingDelete ? `شركة [${pendingDelete.name}] — سيتم حذفها نهائيا إن لم تكن مرتبطة بأوردرات` : undefined}
+        isBusy={isDeleting}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => {
+          if (!isDeleting) setPendingDelete(null);
+        }}
+      />
+        </>
+      )}
     </div>
   );
 };

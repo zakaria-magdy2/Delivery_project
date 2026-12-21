@@ -171,6 +171,11 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                               : o.status === 'CR'
                                 ? 'رفض استلام'
                                 : '-';
+                  const detailParts = [
+                    subDetail !== '-' ? subDetail : '',
+                    o.notes || '',
+                  ].filter(Boolean);
+                  const finalDetail = detailParts.length > 0 ? detailParts.join(' | ') : '-';
                   return (
                     <tr key={o.id} className="hover:bg-[#fbfbfa] transition-colors">
                       <td className="p-3 text-zinc-400 font-mono">{idx + 1}</td>
@@ -210,7 +215,7 @@ export const SheetDetailPage: React.FC<SheetDetailPageProps> = ({
                           {o.status === 'POSTPONED' ? 'مؤجل' : o.status}
                         </span>
                       </td>
-                      <td className="p-3 text-center text-[11px] text-zinc-600">{subDetail}</td>
+                      <td className="p-3 text-center text-[11px] text-zinc-600">{finalDetail}</td>
                     </tr>
                   );
                 })

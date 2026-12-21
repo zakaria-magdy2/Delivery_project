@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { sheetService } from '../services/sheetService';
 import { schemas, firstParam } from '../middleware/validation';
 import { asyncHandler } from '../middleware/errorHandler';
+import { ValidationError } from '../utils/errors';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 
@@ -110,7 +111,14 @@ export class SheetController {
     if (data.courierName) updateData.courierName = data.courierName;
     if (data.date) updateData.date = new Date(data.date);
     if (data.zone) updateData.zone = data.zone;
-    if (data.orderIds) updateData.orderIdsJson = JSON.stringify(data.orderIds);
+    if (data.orderIds) {
+      // عضوية الشيت سجل معتمد عليه (النقل يشتق منها) — أي إعادة كتابة يجب ألا
+      // تفك أوردرا متقفلـا ولا تُدخل أوردرا متقفلـا/نهائيا (CR/CANCELLED)،
+      // والمعرفات المضافة تُمسح من الشيتات الأخرى ذريا.
+      const sheet = await sheetService.rewriteMembership(id, data.orderIds);
+      res.json({ success: true, data: sheet, message: 'تم تحديث الشيت بنجاح' });
+      return;
+    }
     if (data.courierId) updateData.courier = { connect: { id: data.courierId } };
 
     const sheet = await sheetService.update(id, updateData);

@@ -69,11 +69,16 @@ class ApiClient {
 
   private async tryRefreshToken(): Promise<boolean> {
     if (!this.refreshToken) return false;
+    // نفس مهلة الطلبات العادية — بلا مهلة قد يعلق التحديث للأبد
+    // (سيرفر يقبل الاتصال ولا يرد) ويترك أي شاشة تحميل تدور بلا نهاية
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
     try {
       const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: this.refreshToken }),
+        signal: controller.signal,
       });
       if (!res.ok) {
         // Refresh failed — clear tokens and notify
@@ -89,10 +94,15 @@ class ApiClient {
       this.clearTokens();
       this.notifyAuthFailed();
       return false;
-    } catch {
+    } catch (err: unknown) {
+      // انتهت المهلة: لا نمسح الجلسة (التوكن قد يكون صالحا والسيرفر بطيئا) —
+      // الطلب الأصلي يفشل برسالة واضحة والمستخدم يعيد المحاولة
+      if (err instanceof Error && err.name === 'AbortError') return false;
       this.clearTokens();
       this.notifyAuthFailed();
       return false;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -120,11 +130,12 @@ class ApiClient {
         signal: controller.signal,
       });
     } catch (err: unknown) {
+      // فشل على مستوى الشبكة (سيرفر متوقف/انقطاع اتصال) — رسالة عربية واضحة
+      // بدلا من TypeError الخام ("Failed to fetch") الذي لا يفهمه المستخدم
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error('انتهت مهلة الاتصال بالخادم — يرجى التأكد من تشغيل السيرفر');
+        throw new Error('انتهت مهلة الاتصال بالخادم — يرجى التأكد من تشغيل السيرفر وإعادة المحاولة');
       }
-      const message = err instanceof Error ? err.message : 'تعذر الاتصال بالخادم (تأكد من تشغيل السيرفر)';
-      throw new Error(message);
+      throw new Error('تعذر الاتصال بالخادم — تأكد من تشغيل السيرفر وإعادة المحاولة');
     } finally {
       clearTimeout(timeoutId);
     }
@@ -146,8 +157,16 @@ class ApiClient {
     }
 
     if (!res.ok) {
-      const errorData = await res.json().catch(() => ({ error: 'Network error' }));
-      throw new Error(errorData.error || `HTTP ${res.status}`);
+      const errorData = (await res.json().catch(() => ({ error: 'Network error' }))) as {
+        error?: string;
+        details?: unknown;
+      };
+      const baseError = errorData.error || `HTTP ${res.status}`;
+      const details = Array.isArray(errorData.details)
+        ? errorData.details.filter((d): d is string => typeof d === 'string' && d.trim() !== '')
+        : [];
+      const fullError = details.length > 0 ? `${baseError} (${details.join('، ')})` : baseError;
+      throw new Error(fullError);
     }
 
     return res.json();
